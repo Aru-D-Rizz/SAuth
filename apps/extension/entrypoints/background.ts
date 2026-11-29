@@ -4,6 +4,7 @@ import { VaultManager } from '@sauth/storage';
 import { z } from 'zod';
 import { ChromeStorageBackend } from '../lib/chromeStorage';
 import { VaultRequestSchema, type VaultResponse } from '../lib/messages';
+import { isTrustedExtensionUiSender } from '../lib/senderGuard';
 
 const AUTOLOCK_ALARM_NAME = 'sauth-autolock-check';
 const PENDING_CONSENT_PREFIX = 'sauth.consent.pending.';
@@ -37,8 +38,11 @@ function createVaultManager(): VaultManager {
   return new VaultManager({ persistentStore, sessionStore });
 }
 
-function isTrustedExtensionUiSender(sender: Browser.runtime.MessageSender): boolean {
-  return sender.id === browser.runtime.id && !sender.tab;
+function checkTrustedExtensionUiSender(sender: Browser.runtime.MessageSender): boolean {
+  return isTrustedExtensionUiSender(sender, browser.runtime.id, [
+    browser.runtime.getURL('/popup.html'),
+    browser.runtime.getURL('/consent.html'),
+  ]);
 }
 
 function getVerifiedTabOrigin(sender: Browser.runtime.MessageSender): string {
@@ -132,7 +136,7 @@ async function handleVaultMessage(
   rawMessage: unknown,
   sender: Browser.runtime.MessageSender,
 ): Promise<VaultResponse> {
-  if (!isTrustedExtensionUiSender(sender)) {
+  if (!checkTrustedExtensionUiSender(sender)) {
     return { ok: false, error: 'Unauthorized sender for vault operation' };
   }
 
