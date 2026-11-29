@@ -2,6 +2,7 @@ import { generateStrongPassword } from '@sauth/crypto';
 import { flattenProfileClaims } from '@sauth/identity';
 import type { PublicProfileSummary, WalletPublicSummary } from '@sauth/storage';
 import { useEffect, useState } from 'react';
+import { resizeProfileImageToDataUrl } from '../../../lib/imageUpload';
 import { sendVaultRequest } from '../../../lib/messages';
 
 interface ClaimsTabProps {
@@ -226,13 +227,76 @@ export function ClaimsTab({ profile, profiles, onSwitchProfile, onUpdate }: Clai
 
           <div>
             <label className="label" htmlFor="prof-pic">
-              Profile Picture URL
+              Profile Picture
             </label>
+            <div className="row" style={{ marginBottom: 6 }}>
+              {profilePicture ? (
+                <img
+                  src={profilePicture}
+                  alt={`${profile.name} avatar`}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '999px',
+                    objectFit: 'cover',
+                    border: '1px solid var(--border)',
+                    flexShrink: 0,
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '999px',
+                    background: 'var(--surface-2)',
+                    border: '1px solid var(--border)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    fontWeight: 700,
+                    color: 'var(--muted)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {profile.name.slice(0, 1).toUpperCase()}
+                </div>
+              )}
+
+              <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                Upload Image
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setError(null);
+                    void resizeProfileImageToDataUrl(file)
+                      .then((dataUrl) => setProfilePicture(dataUrl))
+                      .catch((err) =>
+                        setError(err instanceof Error ? err.message : 'Failed to process image'),
+                      );
+                  }}
+                />
+              </label>
+
+              {profilePicture && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setProfilePicture('')}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
             <input
               id="prof-pic"
-              className="input"
-              placeholder="https://..."
-              value={profilePicture}
+              className="input mono"
+              placeholder="Or paste https:// image URL"
+              value={profilePicture.startsWith('data:image/') ? '' : profilePicture}
               onChange={(e) => setProfilePicture(e.target.value)}
             />
           </div>

@@ -46,6 +46,15 @@ export const VaultProfileSchema = z.object({
 
 export type VaultProfile = z.infer<typeof VaultProfileSchema>;
 
+export const LegacySiteCredentialSchema = z.object({
+  canonicalOrigin: z.string().min(1),
+  profileId: z.string().min(1),
+  password: z.string().min(1).max(256),
+  updatedAt: z.string().datetime(),
+});
+
+export type LegacySiteCredential = z.infer<typeof LegacySiteCredentialSchema>;
+
 export const VaultPayloadSchema = z.object({
   version: z.literal(1),
   masterSeedBase64: z.string().min(32),
@@ -54,6 +63,7 @@ export const VaultPayloadSchema = z.object({
   profiles: z.array(VaultProfileSchema).min(1),
   sitePermissions: z.record(z.string(), SitePermissionSchema).default({}),
   permissionHistory: z.array(PermissionAuditEntrySchema).default([]),
+  legacyCredentials: z.record(z.string(), LegacySiteCredentialSchema).default({}),
   autoLockMinutes: z.number().int().min(1).max(240),
 });
 

@@ -185,7 +185,17 @@ export function SAuthDemoClient() {
                   {Object.entries(session.claims).map(([k, v]) => (
                     <div key={k} className="flex items-center justify-between gap-4 text-xs">
                       <dt className="font-mono text-slate-400">{k}</dt>
-                      <dd className="break-all font-medium text-slate-100">{v}</dd>
+                      <dd className="break-all font-medium text-slate-100">
+                        {k === 'profile_picture' ? (
+                          <img
+                            src={v}
+                            alt="Disclosed profile avatar"
+                            className="h-10 w-10 rounded-full border border-slate-700 object-cover"
+                          />
+                        ) : (
+                          v
+                        )}
+                      </dd>
                     </div>
                   ))}
                 </dl>

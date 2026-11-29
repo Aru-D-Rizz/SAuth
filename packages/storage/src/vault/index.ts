@@ -11,6 +11,7 @@ import {
   deriveOriginPublicIdentity,
   deriveProfilePublicIdentity,
   encryptVault,
+  generateStrongPassword,
   isValidMnemonic,
   mnemonicToMasterSeed,
   randomBytes,
@@ -86,6 +87,33 @@ export interface RecordConsentResult {
   decision: 'approved' | 'rejected';
   disclosedClaims: Record<string, string>;
   summary: WalletPublicSummary;
+}
+
+export type AutofillFieldName = 'full_name' | 'username' | 'email' | 'password';
+
+export interface AutofillPreparation {
+  canonicalOrigin: string;
+  selectedProfileId: string;
+  hasSavedPassword: boolean;
+  availableFields: {
+    full_name: string | null;
+    username: string | null;
+    email: string | null;
+    passwordSource: 'site' | 'profile' | 'generate';
+  };
+}
+
+export interface ApproveAutofillInput {
+  origin: string;
+  profileId: string;
+  selectedFields: AutofillFieldName[];
+  generateNewPassword?: boolean;
+}
+
+export interface ApproveAutofillResult {
+  canonicalOrigin: string;
+  fields: Partial<Record<AutofillFieldName, string>>;
+  generatedNewPassword: boolean;
 }
 
 async function encryptPayloadWithVaultKey(
@@ -223,6 +251,7 @@ export class VaultManager {
         profiles: buildDefaultProfiles(nowIso),
         sitePermissions: {},
         permissionHistory: [],
+        legacyCredentials: {},
         autoLockMinutes: z.number().int().min(1).max(240).parse(autoLockMinutes),
       };
 
@@ -578,6 +607,109 @@ export class VaultManager {
       decision: input.decision,
       disclosedClaims,
       summary: this.toPublicSummary(true, nextSession),
+    };
+  }
+
+  async prepareAutofill(
+    origin: string,
+    overrideProfileId?: string,
+  ): Promise<AutofillPreparation> {
+    const session = await this.requireActiveSession();
+    const canonicalOrigin = canonicalizeOrigin(origin);
+    const targetProfileId = overrideProfileId ?? session.payload.activeProfileId;
+    const profile = session.payload.profiles.find((p) => p.id === targetProfileId);
+    if (!profile) {
+      throw new Error(`Profile not found: ${targetProfileId}`);
+    }
+
+    const credKey = `${canonicalOrigin}::${profile.id}`;
+    const siteCred = session.payload.legacyCredentials[credKey];
+    const passwordSource: 'site' | 'profile' | 'generate' = siteCred
+      ? 'site'
+      : profile.localPassword
+        ? 'profile'
+        : 'generate';
+
+    return {
+      canonicalOrigin,
+      selectedProfileId: profile.id,
+      hasSavedPassword: Boolean(siteCred || profile.localPassword),
+      availableFields: {
+        full_name: profile.claims.full_name ?? null,
+        username: profile.claims.username ?? null,
+        email: profile.claims.email ?? null,
+        passwordSource,
+      },
+    };
+  }
+
+  /**
+   * Resolves user-approved registration/login autofill values for a non-SAuth legacy website.
+   * Generates and saves a unique site password encrypted at rest when needed.
+   */
+  async approveAutofill(input: ApproveAutofillInput): Promise<ApproveAutofillResult> {
+    const session = await this.requireActiveSession();
+    const canonicalOrigin = canonicalizeOrigin(input.origin);
+    const profile = session.payload.profiles.find((p) => p.id === input.profileId);
+    if (!profile) {
+      throw new Error(`Profile not found: ${input.profileId}`);
+    }
+
+    const selected = new Set(input.selectedFields);
+    const fields: Partial<Record<AutofillFieldName, string>> = {};
+
+    if (selected.has('full_name') && profile.claims.full_name) {
+      fields.full_name = profile.claims.full_name;
+    }
+    if (selected.has('username') && profile.claims.username) {
+      fields.username = profile.claims.username;
+    }
+    if (selected.has('email') && profile.claims.email) {
+      fields.email = profile.claims.email;
+    }
+
+    let generatedNewPassword = false;
+
+    if (selected.has('password')) {
+      const credKey = `${canonicalOrigin}::${profile.id}`;
+      const existingSite = session.payload.legacyCredentials[credKey];
+      let passwordToFill: string;
+
+      if (input.generateNewPassword) {
+        passwordToFill = generateStrongPassword(20);
+        generatedNewPassword = true;
+      } else if (existingSite) {
+        passwordToFill = existingSite.password;
+      } else if (profile.localPassword) {
+        passwordToFill = profile.localPassword;
+      } else {
+        passwordToFill = generateStrongPassword(20);
+        generatedNewPassword = true;
+      }
+
+      fields.password = passwordToFill;
+
+      if (generatedNewPassword || !existingSite) {
+        const nextLegacy = {
+          ...session.payload.legacyCredentials,
+          [credKey]: {
+            canonicalOrigin,
+            profileId: profile.id,
+            password: passwordToFill,
+            updatedAt: new Date(this.now()).toISOString(),
+          },
+        };
+        await this.saveUpdatedPayload(session.vaultKeyBase64, {
+          ...session.payload,
+          legacyCredentials: nextLegacy,
+        });
+      }
+    }
+
+    return {
+      canonicalOrigin,
+      fields,
+      generatedNewPassword,
     };
   }
 

@@ -35,6 +35,24 @@ export const CLAIM_CATALOG: readonly ClaimMetadata[] = [
 ] as const;
 
 const FORBIDDEN_CLAIM_KEY_PATTERN = /(password|passphrase|secret|mnemonic|private_?key|seed)/i;
+export const MAX_PROFILE_PICTURE_CHARS = 65_536;
+const SAFE_DATA_IMAGE_REGEX = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafeProfilePictureValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (SAFE_DATA_IMAGE_REGEX.test(trimmed)) {
+    return trimmed.length <= MAX_PROFILE_PICTURE_CHARS;
+  }
+  if (trimmed.length > 512) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 export const CustomClaimKeySchema = z
   .string()
@@ -69,7 +87,15 @@ export const ProfileClaimsSchema = z
     username: z.string().trim().min(1).max(64).optional(),
     email: z.string().trim().email().max(128).optional(),
     full_name: z.string().trim().min(1).max(128).optional(),
-    profile_picture: z.string().trim().url().max(512).optional(),
+    profile_picture: z
+      .string()
+      .trim()
+      .max(MAX_PROFILE_PICTURE_CHARS)
+      .refine(
+        isSafeProfilePictureValue,
+        'Profile picture must be an https:// URL or a PNG/JPEG/WebP image under 64 KB',
+      )
+      .optional(),
     phone: z.string().trim().min(4).max(32).optional(),
     date_of_birth: z
       .string()

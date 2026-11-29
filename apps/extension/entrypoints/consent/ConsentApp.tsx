@@ -1,32 +1,74 @@
+import type { AutofillFieldName } from '@sauth/storage';
 import { useCallback, useEffect, useState } from 'react';
 import {
+  type AutofillSessionView,
   type ConsentDecisionView,
   type ConsentSessionView,
   sendVaultRequest,
 } from '../../lib/messages';
 
+const AUTOFILL_LABELS: Record<AutofillFieldName, string> = {
+  full_name: 'Full Name',
+  username: 'Username',
+  email: 'Email',
+  password: 'Site Password',
+};
+
 export function ConsentApp() {
+  const [mode] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('mode') === 'autofill' ? 'autofill' : 'consent';
+  });
   const [requestId] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('requestId') ?? '';
   });
+
   const [session, setSession] = useState<ConsentSessionView | null>(null);
   const [selectedClaims, setSelectedClaims] = useState<Record<string, boolean>>({});
   const [persistent, setPersistent] = useState(false);
   const [result, setResult] = useState<ConsentDecisionView | null>(null);
+
+  const [autofillSession, setAutofillSession] = useState<AutofillSessionView | null>(null);
+  const [autofillSelected, setAutofillSelected] = useState<Record<AutofillFieldName, boolean>>({
+    full_name: true,
+    username: true,
+    email: true,
+    password: true,
+  });
+  const [generateNewPassword, setGenerateNewPassword] = useState(false);
+
   const [walletLocked, setWalletLocked] = useState(false);
   const [unlockPassword, setUnlockPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadConsent = useCallback(
+  const loadSession = useCallback(
     async (profileId?: string) => {
       if (!requestId) {
-        setError('Missing consent request ID.');
+        setError('Missing request ID.');
         return;
       }
       setError(null);
       try {
+        if (mode === 'autofill') {
+          const data = await sendVaultRequest<AutofillSessionView>({
+            type: 'SAUTH_GET_AUTOFILL_SESSION',
+            requestId,
+            profileId,
+          });
+          setWalletLocked(false);
+          setAutofillSession(data);
+          setAutofillSelected({
+            full_name: data.detectedFields.includes('full_name') && Boolean(data.availableFields.full_name),
+            username: data.detectedFields.includes('username') && Boolean(data.availableFields.username),
+            email: data.detectedFields.includes('email') && Boolean(data.availableFields.email),
+            password: data.detectedFields.includes('password'),
+          });
+          setGenerateNewPassword(data.availableFields.passwordSource === 'generate');
+          return;
+        }
+
         const data = await sendVaultRequest<ConsentSessionView>({
           type: 'SAUTH_GET_CONSENT_SESSION',
           requestId,
@@ -41,7 +83,7 @@ export function ConsentApp() {
         }
         setSelectedClaims(initial);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to load consent request';
+        const msg = err instanceof Error ? err.message : 'Unable to load request';
         if (msg === 'WALLET_LOCKED') {
           setWalletLocked(true);
         } else {
@@ -49,12 +91,12 @@ export function ConsentApp() {
         }
       }
     },
-    [requestId],
+    [mode, requestId],
   );
 
   useEffect(() => {
-    void loadConsent();
-  }, [loadConsent]);
+    void loadSession();
+  }, [loadSession]);
 
   async function handleUnlockAndLoad(e: React.FormEvent) {
     e.preventDefault();
@@ -67,7 +109,7 @@ export function ConsentApp() {
     try {
       await sendVaultRequest({ type: 'SAUTH_UNLOCK_WALLET', password: unlockPassword });
       setUnlockPassword('');
-      await loadConsent();
+      await loadSession();
     } catch {
       setError('Incorrect vault password.');
     } finally {
@@ -75,7 +117,7 @@ export function ConsentApp() {
     }
   }
 
-  async function handleDecision(decision: 'approved' | 'rejected') {
+  async function handleConsentDecision(decision: 'approved' | 'rejected') {
     if (!session) return;
     setBusy(true);
     setError(null);
@@ -105,14 +147,39 @@ export function ConsentApp() {
     }
   }
 
+  async function handleAutofillDecision(decision: 'approved' | 'rejected') {
+    if (!autofillSession) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const selectedFields =
+        decision === 'approved'
+          ? autofillSession.detectedFields.filter((f) => autofillSelected[f])
+          : [];
+      await sendVaultRequest({
+        type: 'SAUTH_SUBMIT_AUTOFILL',
+        requestId: autofillSession.requestId,
+        profileId: autofillSession.selectedProfileId,
+        selectedFields,
+        generateNewPassword,
+        decision,
+      });
+      window.close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to submit autofill');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="sauth-shell">
       <header className="sauth-header">
         <div className="sauth-brand">
           <div className="sauth-logo-dot">S</div>
-          <span>SAuth Consent</span>
+          <span>{mode === 'autofill' ? 'SAuth Form Autofill' : 'SAuth Consent'}</span>
         </div>
-        <span className="badge">Isolated</span>
+        <span className="badge">{mode === 'autofill' ? 'Legacy Form' : 'Isolated'}</span>
       </header>
 
       {error && <div className="error-box">{error}</div>}
@@ -120,7 +187,11 @@ export function ConsentApp() {
       {walletLocked && (
         <form className="card" onSubmit={handleUnlockAndLoad}>
           <h2>Unlock SAuth</h2>
-          <p className="muted">Unlock your vault to review this website authentication request.</p>
+          <p className="muted">
+            {mode === 'autofill'
+              ? 'Unlock your vault to approve form autofill on this website.'
+              : 'Unlock your vault to review this website authentication request.'}
+          </p>
           <input
             type="password"
             className="input"
@@ -135,13 +206,126 @@ export function ConsentApp() {
         </form>
       )}
 
+      {!walletLocked && mode === 'autofill' && autofillSession && (
+        <>
+          <div className="card">
+            <div className="muted">Target website</div>
+            <div style={{ fontSize: 15, fontWeight: 700, wordBreak: 'break-all' }}>
+              {autofillSession.canonicalOrigin}
+            </div>
+            <p className="muted">
+              User-approved autofill for a non-SAuth login/signup form. This is not cryptographic
+              SAP-1 authentication.
+            </p>
+          </div>
+
+          <div className="card">
+            <label className="label" htmlFor="autofill-profile">
+              Identity profile
+            </label>
+            <select
+              id="autofill-profile"
+              className="select"
+              value={autofillSession.selectedProfileId}
+              onChange={(e) => void loadSession(e.target.value)}
+            >
+              {autofillSession.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.kind})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="card">
+            <h2>Detected Form Fields</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {autofillSession.detectedFields.map((field) => {
+                const valueText =
+                  field === 'password'
+                    ? generateNewPassword
+                      ? 'Will generate & save a unique 20-char site password'
+                      : autofillSession.availableFields.passwordSource === 'site'
+                        ? 'Saved encrypted site password'
+                        : autofillSession.availableFields.passwordSource === 'profile'
+                          ? 'Saved profile legacy password'
+                          : 'Will generate & save a unique 20-char site password'
+                    : (autofillSession.availableFields[field] ?? 'Not set in this profile');
+
+                const available =
+                  field === 'password' || Boolean(autofillSession.availableFields[field]);
+
+                return (
+                  <label
+                    key={field}
+                    className="profile-item"
+                    style={{
+                      cursor: available ? 'pointer' : 'not-allowed',
+                      opacity: available ? 1 : 0.55,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600 }}>{AUTOFILL_LABELS[field]}</div>
+                      <div className="muted mono" style={{ wordBreak: 'break-all' }}>
+                        {valueText}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!available}
+                      checked={Boolean(available && autofillSelected[field])}
+                      onChange={(e) =>
+                        setAutofillSelected((prev) => ({ ...prev, [field]: e.target.checked }))
+                      }
+                    />
+                  </label>
+                );
+              })}
+            </div>
+
+            {autofillSession.detectedFields.includes('password') &&
+              autofillSession.availableFields.passwordSource !== 'generate' && (
+                <label className="row" style={{ cursor: 'pointer', fontSize: 12, marginTop: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={generateNewPassword}
+                    onChange={(e) => setGenerateNewPassword(e.target.checked)}
+                  />
+                  <span>Generate &amp; save a new unique password for this site</span>
+                </label>
+              )}
+          </div>
+
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ flex: 1 }}
+              disabled={busy}
+              onClick={() => void handleAutofillDecision('rejected')}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ flex: 1 }}
+              disabled={busy}
+              onClick={() => void handleAutofillDecision('approved')}
+            >
+              Approve &amp; Fill
+            </button>
+          </div>
+        </>
+      )}
+
       {result && (
         <div className="card">
           <h2>{result.decision === 'approved' ? 'Disclosure Approved' : 'Request Rejected'}</h2>
           <p className="muted">Origin: {result.canonicalOrigin}</p>
           {result.decision === 'approved' ? (
             <div className="mono" style={{ wordBreak: 'break-all' }}>
-              Disclosed: {JSON.stringify(result.disclosedClaims)}
+              Disclosed keys: {Object.keys(result.disclosedClaims).join(', ') || 'none'}
             </div>
           ) : (
             <p className="muted">No claims or keys were shared with this website.</p>
@@ -152,7 +336,7 @@ export function ConsentApp() {
         </div>
       )}
 
-      {!walletLocked && !result && session && (
+      {!walletLocked && mode === 'consent' && !result && session && (
         <>
           <div className="card">
             <div className="muted">Requesting origin</div>
@@ -172,7 +356,7 @@ export function ConsentApp() {
               id="consent-profile"
               className="select"
               value={session.selectedProfileId}
-              onChange={(e) => void loadConsent(e.target.value)}
+              onChange={(e) => void loadSession(e.target.value)}
             >
               {session.profiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -197,10 +381,29 @@ export function ConsentApp() {
                     opacity: row.available ? 1 : 0.55,
                   }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600 }}>{row.label}</div>
-                    <div className="muted mono" style={{ wordBreak: 'break-all' }}>
-                      {row.available ? row.value : 'Not set in this profile'}
+                  <div className="row" style={{ minWidth: 0 }}>
+                    {row.key === 'profile_picture' && row.value && (
+                      <img
+                        src={row.value}
+                        alt="Profile avatar"
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: '999px',
+                          objectFit: 'cover',
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600 }}>{row.label}</div>
+                      <div className="muted mono" style={{ wordBreak: 'break-all' }}>
+                        {!row.available
+                          ? 'Not set in this profile'
+                          : row.key === 'profile_picture' && row.value?.startsWith('data:image/')
+                            ? 'Uploaded image ready'
+                            : row.value}
+                      </div>
                     </div>
                   </div>
                   <input
@@ -231,7 +434,7 @@ export function ConsentApp() {
               className="btn btn-secondary"
               style={{ flex: 1 }}
               disabled={busy}
-              onClick={() => void handleDecision('rejected')}
+              onClick={() => void handleConsentDecision('rejected')}
             >
               Reject
             </button>
@@ -240,7 +443,7 @@ export function ConsentApp() {
               className="btn btn-primary"
               style={{ flex: 1 }}
               disabled={busy}
-              onClick={() => void handleDecision('approved')}
+              onClick={() => void handleConsentDecision('approved')}
             >
               Approve
             </button>

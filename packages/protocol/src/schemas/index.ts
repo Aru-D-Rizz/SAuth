@@ -1,5 +1,5 @@
 import { base64UrlDecode, canonicalizeOrigin } from '@sauth/crypto';
-import { ClaimKeySchema } from '@sauth/identity';
+import { ClaimKeySchema, MAX_PROFILE_PICTURE_CHARS } from '@sauth/identity';
 import { z } from 'zod';
 
 export const SAP1_PROTOCOL_VERSION = 'SAP-1' as const;
@@ -58,7 +58,15 @@ export const Sap1PresentationPayloadSchema = z
     nonce: NonceSchema,
     issued_at: z.number().int().positive(),
     expires_at: z.number().int().positive(),
-    claims: z.record(ClaimKeySchema, z.string().max(512)),
+    claims: z
+      .record(ClaimKeySchema, z.string().max(MAX_PROFILE_PICTURE_CHARS))
+      .refine(
+        (claims) =>
+          Object.entries(claims).every(([k, v]) =>
+            k === 'profile_picture' ? v.length <= MAX_PROFILE_PICTURE_CHARS : v.length <= 512,
+          ),
+        'Non-image claim values must not exceed 512 characters',
+      ),
   })
   .strict()
   .refine((p) => p.expires_at > p.issued_at, 'expires_at must be after issued_at');

@@ -270,4 +270,47 @@ describe('VaultManager', () => {
     await vault.setLocalPassword('personal', null);
     expect(await vault.getLocalPassword('personal')).toBeNull();
   });
+
+  it('prepares and approves site-specific legacy autofill credentials encrypted at rest', async () => {
+    const persistentStore = new MemoryStorageBackend();
+    const sessionStore = new MemoryStorageBackend();
+    const vault = new VaultManager({ persistentStore, sessionStore, kdfParams: TEST_KDF });
+
+    await vault.initializeWallet(createMnemonic(128), 'vault-pass-123');
+    await vault.setClaim('personal', 'full_name', 'Aldrid Ferns');
+    await vault.setClaim('personal', 'email', 'aldrid@example.com');
+
+    const prep1 = await vault.prepareAutofill('https://legacy-app.example/signup');
+    expect(prep1.availableFields.passwordSource).toBe('generate');
+
+    const fill1 = await vault.approveAutofill({
+      origin: 'https://legacy-app.example/signup',
+      profileId: 'personal',
+      selectedFields: ['full_name', 'email', 'password'],
+    });
+    expect(fill1.generatedNewPassword).toBe(true);
+    expect(fill1.fields.full_name).toBe('Aldrid Ferns');
+    expect(fill1.fields.email).toBe('aldrid@example.com');
+    expect(fill1.fields.password).toHaveLength(20);
+
+    // Repeat visit reuses the saved site password
+    const prep2 = await vault.prepareAutofill('https://legacy-app.example/login');
+    expect(prep2.availableFields.passwordSource).toBe('site');
+
+    const fill2 = await vault.approveAutofill({
+      origin: 'https://legacy-app.example/login',
+      profileId: 'personal',
+      selectedFields: ['email', 'password'],
+    });
+    expect(fill2.generatedNewPassword).toBe(false);
+    expect(fill2.fields.password).toBe(fill1.fields.password);
+
+    // A different site gets a completely different generated password
+    const otherFill = await vault.approveAutofill({
+      origin: 'https://another-app.example/signup',
+      profileId: 'personal',
+      selectedFields: ['password'],
+    });
+    expect(otherFill.fields.password).not.toBe(fill1.fields.password);
+  });
 });

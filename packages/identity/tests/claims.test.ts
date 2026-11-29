@@ -32,6 +32,11 @@ describe('@sauth/identity claims and permissions', () => {
     expect(() => setProfileClaim({}, 'private_key', 'xyz')).toThrow();
     expect(() => setProfileClaim({}, 'email', 'not-an-email')).toThrow();
     expect(() => setProfileClaim({}, 'date_of_birth', '29-11-2026')).toThrow();
+    expect(() => setProfileClaim({}, 'profile_picture', 'data:image/svg+xml;base64,PHN2Zz4=')).toThrow();
+    expect(() => setProfileClaim({}, 'profile_picture', 'javascript:alert(1)')).toThrow();
+
+    const avatar = setProfileClaim({}, 'profile_picture', 'data:image/png;base64,iVBORw0KGgo=');
+    expect(avatar.profile_picture).toBe('data:image/png;base64,iVBORw0KGgo=');
   });
 
   it('selects only explicitly requested and approved claims', () => {

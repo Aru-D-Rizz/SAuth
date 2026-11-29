@@ -206,13 +206,28 @@ export function DashboardView({ summary, onUpdate }: DashboardViewProps) {
                     className={`profile-item ${isActive ? 'active' : ''}`}
                     onClick={() => handleSwitch(profile.id)}
                   >
-                    <div>
-                      <div className="row">
-                        <strong>{profile.name}</strong>
-                        <span className="badge">{profile.kind}</span>
-                      </div>
-                      <div className="muted mono" style={{ marginTop: 2 }}>
-                        {truncateDid(profile.did)}
+                    <div className="row" style={{ minWidth: 0 }}>
+                      {profile.claims.profile_picture && (
+                        <img
+                          src={profile.claims.profile_picture}
+                          alt={profile.name}
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: '999px',
+                            objectFit: 'cover',
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <div className="row">
+                          <strong>{profile.name}</strong>
+                          <span className="badge">{profile.kind}</span>
+                        </div>
+                        <div className="muted mono" style={{ marginTop: 2 }}>
+                          {truncateDid(profile.did)}
+                        </div>
                       </div>
                     </div>
                     {isActive && <span className="badge badge-active">Active</span>}

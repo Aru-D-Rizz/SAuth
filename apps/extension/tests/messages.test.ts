@@ -57,5 +57,16 @@ describe('VaultRequestSchema', () => {
         password: 'Generated#Password123',
       }).success,
     ).toBe(true);
+
+    expect(
+      VaultRequestSchema.safeParse({
+        type: 'SAUTH_SUBMIT_AUTOFILL',
+        requestId: 'af-123',
+        profileId: 'personal',
+        selectedFields: ['email', 'password'],
+        generateNewPassword: true,
+        decision: 'approved',
+      }).success,
+    ).toBe(true);
   });
 });

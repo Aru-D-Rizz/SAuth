@@ -8,6 +8,7 @@ import { isTrustedExtensionUiSender } from '../lib/senderGuard';
 
 const AUTOLOCK_ALARM_NAME = 'sauth-autolock-check';
 const PENDING_CONSENT_PREFIX = 'sauth.consent.pending.';
+const PENDING_AUTOFILL_PREFIX = 'sauth.autofill.pending.';
 
 const PendingConsentSchema = z.object({
   requestId: z.string().min(1),
@@ -20,9 +21,22 @@ const PendingConsentSchema = z.object({
   createdAt: z.number().int().nonnegative(),
 });
 
+const PendingAutofillSchema = z.object({
+  requestId: z.string().min(1),
+  canonicalOrigin: z.string().min(1),
+  detectedFields: z.array(z.enum(['full_name', 'username', 'email', 'password'])).min(1),
+  windowId: z.number().int().optional(),
+  createdAt: z.number().int().nonnegative(),
+});
+
 const BridgeAuthRequestSchema = z.object({
   type: z.literal('SAUTH_BRIDGE_AUTH_REQUEST'),
   payload: z.unknown(),
+});
+
+const BridgeAutofillRequestSchema = z.object({
+  type: z.literal('SAUTH_BRIDGE_AUTOFILL_REQUEST'),
+  detectedFields: z.array(z.enum(['full_name', 'username', 'email', 'password'])).min(1),
 });
 
 type PendingBridgeEntry = {
@@ -127,6 +141,69 @@ async function handleBridgeAuthRequest(
       } catch {
         await browser.storage.session.remove(`${PENDING_CONSENT_PREFIX}${requestId}`);
         resolveBridgeRequest(requestId, { ok: false, error: 'Failed to open SAuth consent window' });
+      }
+    })();
+  });
+}
+
+async function handleBridgeAutofillRequest(
+  rawMessage: unknown,
+  sender: Browser.runtime.MessageSender,
+): Promise<VaultResponse> {
+  if (sender.id !== browser.runtime.id || !sender.tab || sender.tab.id === undefined) {
+    return { ok: false, error: 'Unauthorized sender tab' };
+  }
+  if (sender.frameId !== 0) {
+    return { ok: false, error: 'SAuth autofill is only permitted on top-level frames' };
+  }
+
+  const parsed = BridgeAutofillRequestSchema.safeParse(rawMessage);
+  if (!parsed.success) {
+    return { ok: false, error: 'Invalid autofill request' };
+  }
+
+  let verifiedOrigin: string;
+  try {
+    verifiedOrigin = getVerifiedTabOrigin(sender);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid sender origin' };
+  }
+
+  const vault = createVaultManager();
+  if (!(await vault.isInitialized())) {
+    return { ok: false, error: 'SAuth wallet is not initialized yet' };
+  }
+
+  const requestId = base64UrlEncode(randomBytes(12));
+  const consentUrl = browser.runtime.getURL(`/consent.html?mode=autofill&requestId=${requestId}`);
+
+  return new Promise<VaultResponse>((resolve) => {
+    pendingBridgeResolvers.set(requestId, { resolve });
+
+    void (async () => {
+      try {
+        const win = await browser.windows.create({
+          url: consentUrl,
+          type: 'popup',
+          width: 420,
+          height: 620,
+        });
+        const entry = pendingBridgeResolvers.get(requestId);
+        if (entry && win?.id !== undefined) {
+          entry.windowId = win.id;
+        }
+        await browser.storage.session.set({
+          [`${PENDING_AUTOFILL_PREFIX}${requestId}`]: {
+            requestId,
+            canonicalOrigin: verifiedOrigin,
+            detectedFields: parsed.data.detectedFields,
+            windowId: win?.id,
+            createdAt: Date.now(),
+          },
+        });
+      } catch {
+        await browser.storage.session.remove(`${PENDING_AUTOFILL_PREFIX}${requestId}`);
+        resolveBridgeRequest(requestId, { ok: false, error: 'Failed to open SAuth autofill window' });
       }
     })();
   });
@@ -340,6 +417,57 @@ async function handleVaultMessage(
           },
         };
       }
+      case 'SAUTH_GET_AUTOFILL_SESSION': {
+        const storageKey = `${PENDING_AUTOFILL_PREFIX}${req.requestId}`;
+        const raw = (await browser.storage.session.get(storageKey))[storageKey];
+        const pending = PendingAutofillSchema.safeParse(raw);
+        if (!pending.success) {
+          return { ok: false, error: 'Autofill request expired or not found' };
+        }
+        const summary = await vault.getPublicSummary();
+        if (!summary.unlocked) {
+          return { ok: false, error: 'WALLET_LOCKED' };
+        }
+        const prep = await vault.prepareAutofill(pending.data.canonicalOrigin, req.profileId);
+        return {
+          ok: true,
+          data: {
+            requestId: pending.data.requestId,
+            canonicalOrigin: prep.canonicalOrigin,
+            selectedProfileId: prep.selectedProfileId,
+            profiles: summary.profiles.map((p) => ({
+              id: p.id,
+              name: p.name,
+              kind: p.kind,
+            })),
+            detectedFields: pending.data.detectedFields,
+            availableFields: prep.availableFields,
+          },
+        };
+      }
+      case 'SAUTH_SUBMIT_AUTOFILL': {
+        const storageKey = `${PENDING_AUTOFILL_PREFIX}${req.requestId}`;
+        const raw = (await browser.storage.session.get(storageKey))[storageKey];
+        const pending = PendingAutofillSchema.safeParse(raw);
+        if (!pending.success) {
+          return { ok: false, error: 'Autofill request expired or not found' };
+        }
+        await browser.storage.session.remove(storageKey);
+
+        if (req.decision === 'rejected') {
+          resolveBridgeRequest(req.requestId, { ok: false, error: 'User cancelled autofill' });
+          return { ok: true, data: { decision: 'rejected' } };
+        }
+
+        const result = await vault.approveAutofill({
+          origin: pending.data.canonicalOrigin,
+          profileId: req.profileId,
+          selectedFields: req.selectedFields,
+          generateNewPassword: req.generateNewPassword,
+        });
+        resolveBridgeRequest(req.requestId, { ok: true, data: { fields: result.fields } });
+        return { ok: true, data: { decision: 'approved', canonicalOrigin: result.canonicalOrigin } };
+      }
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Vault operation failed';
@@ -361,6 +489,7 @@ export default defineBackground(() => {
     for (const [requestId, entry] of pendingBridgeResolvers.entries()) {
       if (entry.windowId === closedWindowId) {
         void browser.storage.session.remove(`${PENDING_CONSENT_PREFIX}${requestId}`);
+        void browser.storage.session.remove(`${PENDING_AUTOFILL_PREFIX}${requestId}`);
         resolveBridgeRequest(requestId, {
           ok: false,
           error: 'Consent window closed before approval',
@@ -373,6 +502,10 @@ export default defineBackground(() => {
     const raw = message as { type?: string } | null;
     if (raw && raw.type === 'SAUTH_BRIDGE_AUTH_REQUEST') {
       void handleBridgeAuthRequest(message, sender).then(sendResponse);
+      return true;
+    }
+    if (raw && raw.type === 'SAUTH_BRIDGE_AUTOFILL_REQUEST') {
+      void handleBridgeAutofillRequest(message, sender).then(sendResponse);
       return true;
     }
 
