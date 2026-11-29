@@ -1,3 +1,11 @@
+import {
+  PermissionAuditEntrySchema,
+  type ProfileClaims,
+  ProfileClaimsSchema,
+  SitePermissionSchema,
+  type PermissionAuditEntry,
+  type SitePermission,
+} from '@sauth/identity';
 import { z } from 'zod';
 
 export interface StorageBackend {
@@ -31,6 +39,7 @@ export const VaultProfileSchema = z.object({
   index: z.number().int().min(0).max(0x7fff_ffff),
   name: z.string().min(1).max(64),
   kind: ProfileKindSchema,
+  claims: ProfileClaimsSchema.default({}),
   createdAt: z.string().datetime(),
 });
 
@@ -42,6 +51,8 @@ export const VaultPayloadSchema = z.object({
   nextProfileIndex: z.number().int().min(1).max(0x7fff_ffff),
   activeProfileId: z.string().min(1),
   profiles: z.array(VaultProfileSchema).min(1),
+  sitePermissions: z.record(z.string(), SitePermissionSchema).default({}),
+  permissionHistory: z.array(PermissionAuditEntrySchema).default([]),
   autoLockMinutes: z.number().int().min(1).max(240),
 });
 
@@ -62,6 +73,7 @@ export interface PublicProfileSummary {
   kind: ProfileKind;
   did: string;
   publicKeyBase64Url: string;
+  claims: ProfileClaims;
   createdAt: string;
 }
 
@@ -72,4 +84,6 @@ export interface WalletPublicSummary {
   autoLockMinutes: number;
   lastActivityAt: number | null;
   profiles: PublicProfileSummary[];
+  sitePermissions: SitePermission[];
+  permissionHistory: PermissionAuditEntry[];
 }

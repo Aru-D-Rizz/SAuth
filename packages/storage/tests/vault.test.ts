@@ -121,4 +121,85 @@ describe('VaultManager', () => {
     expect(s2.profiles.map((p) => p.did)).toEqual(s1.profiles.map((p) => p.did));
     expect(siteA2.did).toBe(siteA1.did);
   });
+
+  it('adds, edits, and deletes profile claims inside encrypted vault', async () => {
+    const persistentStore = new MemoryStorageBackend();
+    const sessionStore = new MemoryStorageBackend();
+    const vault = new VaultManager({ persistentStore, sessionStore, kdfParams: TEST_KDF });
+
+    await vault.initializeWallet(createMnemonic(128), 'vault-pass-123');
+    await vault.setClaim('personal', 'username', 'aldrid');
+    await vault.setClaim('personal', 'email', 'aldrid@example.com');
+    const summary = await vault.setClaim('personal', 'github', 'Aru-D-Rizz');
+
+    const personal = summary.profiles.find((p) => p.id === 'personal');
+    expect(personal?.claims).toEqual({
+      username: 'aldrid',
+      email: 'aldrid@example.com',
+      custom: { github: 'Aru-D-Rizz' },
+    });
+
+    // Ensure claims are encrypted at rest
+    const rawPayload = JSON.stringify(await persistentStore.get('sauth.vault.payload.v1'));
+    expect(rawPayload).not.toContain('aldrid@example.com');
+
+    await vault.deleteClaim('personal', 'email');
+    await vault.lock();
+    const unlocked = await vault.unlock('vault-pass-123');
+    expect(unlocked.profiles.find((p) => p.id === 'personal')?.claims).toEqual({
+      username: 'aldrid',
+      custom: { github: 'Aru-D-Rizz' },
+    });
+  });
+
+  it('prepares consent, records persistent permissions/history, and revokes per-site access', async () => {
+    const persistentStore = new MemoryStorageBackend();
+    const sessionStore = new MemoryStorageBackend();
+    const vault = new VaultManager({ persistentStore, sessionStore, kdfParams: TEST_KDF });
+
+    await vault.initializeWallet(createMnemonic(128), 'vault-pass-123');
+    await vault.setClaim('personal', 'username', 'aldrid');
+    await vault.setClaim('personal', 'email', 'aldrid@example.com');
+    await vault.setClaim('personal', 'full_name', 'Aldrid Ferns');
+
+    const prep = await vault.prepareConsent('https://demo.example/login', [
+      'username',
+      'email',
+      'full_name',
+    ]);
+    expect(prep.canonicalOrigin).toBe('https://demo.example');
+    expect(prep.selectedProfileId).toBe('personal');
+    expect(prep.claimRows.map((r) => r.key)).toEqual(['username', 'email', 'full_name']);
+
+    // Approve only username + email persistently
+    const approved = await vault.recordConsentDecision({
+      origin: 'https://demo.example/login',
+      profileId: 'personal',
+      requestedClaims: ['username', 'email', 'full_name'],
+      approvedClaims: ['username', 'email'],
+      persistent: true,
+      decision: 'approved',
+    });
+
+    expect(approved.disclosedClaims).toEqual({
+      username: 'aldrid',
+      email: 'aldrid@example.com',
+    });
+    expect(approved.summary.sitePermissions).toHaveLength(1);
+    expect(approved.summary.sitePermissions[0]?.approvedClaims).toEqual(['username', 'email']);
+    expect(approved.summary.permissionHistory).toHaveLength(1);
+    expect(approved.summary.permissionHistory[0]?.decision).toBe('approved');
+
+    // Subsequent consent preparation remembers mapped profile & prior approved claims
+    const prep2 = await vault.prepareConsent('https://demo.example', ['username', 'full_name']);
+    expect(prep2.existingPermission?.profileId).toBe('personal');
+    expect(prep2.claimRows.find((r) => r.key === 'username')?.defaultSelected).toBe(true);
+    expect(prep2.claimRows.find((r) => r.key === 'full_name')?.defaultSelected).toBe(false);
+
+    // Revoke site permission
+    const revoked = await vault.revokeSitePermission('https://demo.example');
+    expect(revoked.sitePermissions).toHaveLength(0);
+    expect(revoked.permissionHistory).toHaveLength(2);
+    expect(revoked.permissionHistory[0]?.decision).toBe('revoked');
+  });
 });

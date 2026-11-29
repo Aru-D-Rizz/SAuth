@@ -13,4 +13,10 @@ export {
   type WalletPublicSummary,
 } from './types';
 
-export { VaultManager, type VaultManagerOptions } from './vault';
+export {
+  VaultManager,
+  type ConsentPreparation,
+  type RecordConsentInput,
+  type RecordConsentResult,
+  type VaultManagerOptions,
+} from './vault';

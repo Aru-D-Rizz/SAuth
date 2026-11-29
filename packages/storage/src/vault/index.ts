@@ -2,9 +2,11 @@ import {
   type Argon2Params,
   type EncryptedVault,
   EncryptedVaultSchema,
+  type OriginPublicIdentity,
   base64UrlDecode,
   base64UrlEncode,
   bytesToUtf8,
+  canonicalizeOrigin,
   decryptVault,
   deriveOriginPublicIdentity,
   deriveProfilePublicIdentity,
@@ -14,8 +16,16 @@ import {
   randomBytes,
   utf8ToBytes,
   zeroize,
-  type OriginPublicIdentity,
 } from '@sauth/crypto';
+import {
+  type ConsentClaimRow,
+  type PermissionAuditEntry,
+  type SitePermission,
+  buildConsentClaimRows,
+  deleteProfileClaim,
+  selectDisclosedClaims,
+  setProfileClaim,
+} from '@sauth/identity';
 import { z } from 'zod';
 import {
   type EncryptedPayload,
@@ -33,6 +43,7 @@ const WRAPPED_KEY_STORAGE_KEY = 'sauth.vault.wrappedKey.v1';
 const ENCRYPTED_PAYLOAD_STORAGE_KEY = 'sauth.vault.payload.v1';
 const SESSION_STATE_STORAGE_KEY = 'sauth.vault.session.v1';
 const PAYLOAD_AAD = utf8ToBytes('sauth-vault-payload-v1');
+const MAX_PERMISSION_HISTORY = 200;
 
 const SessionStateSchema = z.object({
   vaultKeyBase64: z.string().min(32),
@@ -47,6 +58,30 @@ export interface VaultManagerOptions {
   sessionStore: StorageBackend;
   kdfParams?: Partial<Argon2Params>;
   now?: () => number;
+}
+
+export interface ConsentPreparation {
+  canonicalOrigin: string;
+  selectedProfileId: string;
+  existingPermission: SitePermission | null;
+  claimRows: ConsentClaimRow[];
+  originIdentity: OriginPublicIdentity;
+}
+
+export interface RecordConsentInput {
+  origin: string;
+  profileId: string;
+  requestedClaims: string[];
+  approvedClaims: string[];
+  persistent: boolean;
+  decision: 'approved' | 'rejected';
+}
+
+export interface RecordConsentResult {
+  canonicalOrigin: string;
+  decision: 'approved' | 'rejected';
+  disclosedClaims: Record<string, string>;
+  summary: WalletPublicSummary;
 }
 
 async function encryptPayloadWithVaultKey(
@@ -110,10 +145,32 @@ function validatePassword(password: string): void {
 
 function buildDefaultProfiles(createdAt: string) {
   return [
-    { id: 'personal', index: 0, name: 'Personal', kind: 'personal' as const, createdAt },
-    { id: 'professional', index: 1, name: 'Professional', kind: 'professional' as const, createdAt },
-    { id: 'anonymous', index: 2, name: 'Anonymous', kind: 'anonymous' as const, createdAt },
+    { id: 'personal', index: 0, name: 'Personal', kind: 'personal' as const, claims: {}, createdAt },
+    {
+      id: 'professional',
+      index: 1,
+      name: 'Professional',
+      kind: 'professional' as const,
+      claims: {},
+      createdAt,
+    },
+    {
+      id: 'anonymous',
+      index: 2,
+      name: 'Anonymous',
+      kind: 'anonymous' as const,
+      claims: {},
+      createdAt,
+    },
   ];
+}
+
+function appendAuditEntry(
+  history: PermissionAuditEntry[],
+  entry: Omit<PermissionAuditEntry, 'id'>,
+): PermissionAuditEntry[] {
+  const id = `${entry.timestamp}-${base64UrlEncode(randomBytes(6))}`;
+  return [{ ...entry, id }, ...history].slice(0, MAX_PERMISSION_HISTORY);
 }
 
 export class VaultManager {
@@ -160,6 +217,8 @@ export class VaultManager {
         nextProfileIndex: 3,
         activeProfileId: 'personal',
         profiles: buildDefaultProfiles(nowIso),
+        sitePermissions: {},
+        permissionHistory: [],
         autoLockMinutes: z.number().int().min(1).max(240).parse(autoLockMinutes),
       };
 
@@ -245,6 +304,8 @@ export class VaultManager {
         autoLockMinutes: 15,
         lastActivityAt: null,
         profiles: [],
+        sitePermissions: [],
+        permissionHistory: [],
       };
     }
 
@@ -257,6 +318,8 @@ export class VaultManager {
         autoLockMinutes: 15,
         lastActivityAt: null,
         profiles: [],
+        sitePermissions: [],
+        permissionHistory: [],
       };
     }
 
@@ -269,10 +332,11 @@ export class VaultManager {
     const session = await this.requireActiveSession();
 
     const index = session.payload.nextProfileIndex;
-    const slug = cleanName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'identity';
+    const slug =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'identity';
     const id = `${slug}-${index}`;
 
     const updatedPayload: VaultPayload = {
@@ -286,6 +350,7 @@ export class VaultManager {
           index,
           name: cleanName,
           kind: parsedKind,
+          claims: {},
           createdAt: new Date(this.now()).toISOString(),
         },
       ],
@@ -307,6 +372,161 @@ export class VaultManager {
       activeProfileId: profileId,
     };
     const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, updatedPayload);
+    return this.toPublicSummary(true, nextSession);
+  }
+
+  async setClaim(profileId: string, key: string, value: string): Promise<WalletPublicSummary> {
+    const session = await this.requireActiveSession();
+    const idx = session.payload.profiles.findIndex((p) => p.id === profileId);
+    if (idx === -1) {
+      throw new Error(`Profile not found: ${profileId}`);
+    }
+
+    const current = session.payload.profiles[idx]!;
+    const updatedClaims = setProfileClaim(current.claims, key, value);
+    const updatedProfiles = session.payload.profiles.map((p, i) =>
+      i === idx ? { ...p, claims: updatedClaims } : p,
+    );
+
+    const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
+      ...session.payload,
+      profiles: updatedProfiles,
+    });
+    return this.toPublicSummary(true, nextSession);
+  }
+
+  async deleteClaim(profileId: string, key: string): Promise<WalletPublicSummary> {
+    const session = await this.requireActiveSession();
+    const idx = session.payload.profiles.findIndex((p) => p.id === profileId);
+    if (idx === -1) {
+      throw new Error(`Profile not found: ${profileId}`);
+    }
+
+    const current = session.payload.profiles[idx]!;
+    const updatedClaims = deleteProfileClaim(current.claims, key);
+    const updatedProfiles = session.payload.profiles.map((p, i) =>
+      i === idx ? { ...p, claims: updatedClaims } : p,
+    );
+
+    const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
+      ...session.payload,
+      profiles: updatedProfiles,
+    });
+    return this.toPublicSummary(true, nextSession);
+  }
+
+  async prepareConsent(
+    origin: string,
+    requestedClaims: readonly string[],
+    overrideProfileId?: string,
+  ): Promise<ConsentPreparation> {
+    const session = await this.requireActiveSession();
+    const canonicalOrigin = canonicalizeOrigin(origin);
+    const existingPermission = session.payload.sitePermissions[canonicalOrigin] ?? null;
+
+    const targetProfileId =
+      overrideProfileId ?? existingPermission?.profileId ?? session.payload.activeProfileId;
+    const profile = session.payload.profiles.find((p) => p.id === targetProfileId);
+    if (!profile) {
+      throw new Error(`Profile not found: ${targetProfileId}`);
+    }
+
+    const claimRows = buildConsentClaimRows(
+      requestedClaims,
+      profile.claims,
+      existingPermission && existingPermission.profileId === profile.id
+        ? existingPermission
+        : undefined,
+    );
+
+    const masterSeed = base64UrlDecode(session.payload.masterSeedBase64);
+    try {
+      const originIdentity = deriveOriginPublicIdentity(masterSeed, profile.index, canonicalOrigin);
+      return {
+        canonicalOrigin,
+        selectedProfileId: profile.id,
+        existingPermission,
+        claimRows,
+        originIdentity,
+      };
+    } finally {
+      zeroize(masterSeed);
+    }
+  }
+
+  async recordConsentDecision(input: RecordConsentInput): Promise<RecordConsentResult> {
+    const session = await this.requireActiveSession();
+    const canonicalOrigin = canonicalizeOrigin(input.origin);
+    const profile = session.payload.profiles.find((p) => p.id === input.profileId);
+    if (!profile) {
+      throw new Error(`Profile not found: ${input.profileId}`);
+    }
+
+    const timestamp = new Date(this.now()).toISOString();
+    const disclosedClaims =
+      input.decision === 'approved'
+        ? selectDisclosedClaims(profile.claims, input.requestedClaims, input.approvedClaims)
+        : {};
+    const disclosedKeys = Object.keys(disclosedClaims);
+
+    const nextSitePermissions = { ...session.payload.sitePermissions };
+    if (input.decision === 'approved' && input.persistent) {
+      const existing = nextSitePermissions[canonicalOrigin];
+      nextSitePermissions[canonicalOrigin] = {
+        canonicalOrigin,
+        profileId: profile.id,
+        approvedClaims: disclosedKeys,
+        persistent: true,
+        grantedAt: existing?.grantedAt ?? timestamp,
+        updatedAt: timestamp,
+        lastUsedAt: timestamp,
+      };
+    }
+
+    const nextHistory = appendAuditEntry(session.payload.permissionHistory, {
+      canonicalOrigin,
+      profileId: profile.id,
+      disclosedClaims: disclosedKeys,
+      decision: input.decision,
+      timestamp,
+    });
+
+    const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
+      ...session.payload,
+      sitePermissions: nextSitePermissions,
+      permissionHistory: nextHistory,
+    });
+
+    return {
+      canonicalOrigin,
+      decision: input.decision,
+      disclosedClaims,
+      summary: this.toPublicSummary(true, nextSession),
+    };
+  }
+
+  async revokeSitePermission(origin: string): Promise<WalletPublicSummary> {
+    const session = await this.requireActiveSession();
+    const canonicalOrigin = canonicalizeOrigin(origin);
+    const existing = session.payload.sitePermissions[canonicalOrigin];
+
+    const nextSitePermissions = { ...session.payload.sitePermissions };
+    delete nextSitePermissions[canonicalOrigin];
+
+    const timestamp = new Date(this.now()).toISOString();
+    const nextHistory = appendAuditEntry(session.payload.permissionHistory, {
+      canonicalOrigin,
+      profileId: existing?.profileId ?? session.payload.activeProfileId,
+      disclosedClaims: [],
+      decision: 'revoked',
+      timestamp,
+    });
+
+    const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
+      ...session.payload,
+      sitePermissions: nextSitePermissions,
+      permissionHistory: nextHistory,
+    });
     return this.toPublicSummary(true, nextSession);
   }
 
@@ -398,9 +618,14 @@ export class VaultManager {
           kind: profile.kind,
           did: pub.did,
           publicKeyBase64Url: pub.publicKeyBase64Url,
+          claims: profile.claims,
           createdAt: profile.createdAt,
         };
       });
+
+      const sitePermissions = Object.values(session.payload.sitePermissions).sort((a, b) =>
+        b.lastUsedAt.localeCompare(a.lastUsedAt),
+      );
 
       return {
         initialized,
@@ -409,6 +634,8 @@ export class VaultManager {
         autoLockMinutes: session.payload.autoLockMinutes,
         lastActivityAt: session.lastActivityAt,
         profiles,
+        sitePermissions,
+        permissionHistory: session.payload.permissionHistory,
       };
     } finally {
       zeroize(masterSeed);

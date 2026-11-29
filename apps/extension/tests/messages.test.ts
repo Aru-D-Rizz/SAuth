@@ -21,5 +21,25 @@ describe('VaultRequestSchema', () => {
     ).toBe(false);
 
     expect(VaultRequestSchema.safeParse({ type: 'SAUTH_UNKNOWN' }).success).toBe(false);
+
+    expect(
+      VaultRequestSchema.safeParse({
+        type: 'SAUTH_SET_CLAIM',
+        profileId: 'personal',
+        key: 'username',
+        value: 'aldrid',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      VaultRequestSchema.safeParse({
+        type: 'SAUTH_SUBMIT_CONSENT',
+        requestId: 'req-123',
+        profileId: 'personal',
+        approvedClaims: ['username'],
+        persistent: true,
+        decision: 'approved',
+      }).success,
+    ).toBe(true);
   });
 });

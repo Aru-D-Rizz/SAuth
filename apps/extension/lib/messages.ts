@@ -1,4 +1,5 @@
 import type { OriginPublicIdentity } from '@sauth/crypto';
+import type { ClaimKeySchema, ConsentClaimRow } from '@sauth/identity';
 import { ProfileKindSchema, type WalletPublicSummary } from '@sauth/storage';
 import { z } from 'zod';
 
@@ -33,6 +34,39 @@ export const VaultRequestSchema = z.discriminatedUnion('type', [
     origin: z.string().min(1),
     profileId: z.string().min(1).optional(),
   }),
+  z.object({
+    type: z.literal('SAUTH_SET_CLAIM'),
+    profileId: z.string().min(1),
+    key: z.string().trim().min(1).max(48),
+    value: z.string().trim().min(1).max(512),
+  }),
+  z.object({
+    type: z.literal('SAUTH_DELETE_CLAIM'),
+    profileId: z.string().min(1),
+    key: z.string().trim().min(1).max(48),
+  }),
+  z.object({
+    type: z.literal('SAUTH_REVOKE_SITE'),
+    origin: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('SAUTH_OPEN_CONSENT_PREVIEW'),
+    origin: z.string().min(1),
+    requestedClaims: z.array(z.string().min(1)).min(1),
+  }),
+  z.object({
+    type: z.literal('SAUTH_GET_CONSENT_SESSION'),
+    requestId: z.string().min(1),
+    profileId: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal('SAUTH_SUBMIT_CONSENT'),
+    requestId: z.string().min(1),
+    profileId: z.string().min(1),
+    approvedClaims: z.array(z.string().min(1)),
+    persistent: z.boolean(),
+    decision: z.enum(['approved', 'rejected']),
+  }),
 ]);
 
 export type VaultRequest = z.infer<typeof VaultRequestSchema>;
@@ -55,3 +89,21 @@ export async function sendVaultRequest<T = WalletPublicSummary>(
 }
 
 export type PreviewOriginKeyData = OriginPublicIdentity;
+
+export interface ConsentSessionView {
+  requestId: string;
+  canonicalOrigin: string;
+  selectedProfileId: string;
+  profiles: Array<{ id: string; name: string; kind: string }>;
+  claimRows: ConsentClaimRow[];
+  originDid: string;
+  persistentRecommended: boolean;
+}
+
+export interface ConsentDecisionView {
+  canonicalOrigin: string;
+  decision: 'approved' | 'rejected';
+  disclosedClaims: Record<string, string>;
+}
+
+export type { ClaimKeySchema };

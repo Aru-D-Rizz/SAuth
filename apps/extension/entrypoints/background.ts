@@ -1,8 +1,18 @@
+import { base64UrlEncode, canonicalizeOrigin, randomBytes } from '@sauth/crypto';
 import { VaultManager } from '@sauth/storage';
+import { z } from 'zod';
 import { ChromeStorageBackend } from '../lib/chromeStorage';
 import { VaultRequestSchema, type VaultResponse } from '../lib/messages';
 
 const AUTOLOCK_ALARM_NAME = 'sauth-autolock-check';
+const PENDING_CONSENT_PREFIX = 'sauth.consent.pending.';
+
+const PendingConsentSchema = z.object({
+  requestId: z.string().min(1),
+  canonicalOrigin: z.string().min(1),
+  requestedClaims: z.array(z.string().min(1)).min(1),
+  createdAt: z.number().int().nonnegative(),
+});
 
 function createVaultManager(): VaultManager {
   const persistentStore = new ChromeStorageBackend(browser.storage.local);
@@ -68,6 +78,102 @@ async function handleVaultMessage(
             publicKeyBase64Url: identity.publicKeyBase64Url,
             canonicalOrigin: identity.canonicalOrigin,
             path: identity.path,
+          },
+        };
+      }
+      case 'SAUTH_SET_CLAIM': {
+        return {
+          ok: true,
+          data: await vault.setClaim(req.profileId, req.key, req.value),
+        };
+      }
+      case 'SAUTH_DELETE_CLAIM': {
+        return {
+          ok: true,
+          data: await vault.deleteClaim(req.profileId, req.key),
+        };
+      }
+      case 'SAUTH_REVOKE_SITE': {
+        return {
+          ok: true,
+          data: await vault.revokeSitePermission(req.origin),
+        };
+      }
+      case 'SAUTH_OPEN_CONSENT_PREVIEW': {
+        const canonicalOrigin = canonicalizeOrigin(req.origin);
+        const requestId = base64UrlEncode(randomBytes(12));
+        await browser.storage.session.set({
+          [`${PENDING_CONSENT_PREFIX}${requestId}`]: {
+            requestId,
+            canonicalOrigin,
+            requestedClaims: req.requestedClaims,
+            createdAt: Date.now(),
+          },
+        });
+        const consentUrl = browser.runtime.getURL(`/consent.html?requestId=${requestId}`);
+        await browser.windows.create({
+          url: consentUrl,
+          type: 'popup',
+          width: 420,
+          height: 620,
+        });
+        return { ok: true, data: { requestId, canonicalOrigin } };
+      }
+      case 'SAUTH_GET_CONSENT_SESSION': {
+        const storageKey = `${PENDING_CONSENT_PREFIX}${req.requestId}`;
+        const raw = (await browser.storage.session.get(storageKey))[storageKey];
+        const pending = PendingConsentSchema.safeParse(raw);
+        if (!pending.success) {
+          return { ok: false, error: 'Consent request expired or not found' };
+        }
+        const summary = await vault.getPublicSummary();
+        if (!summary.unlocked) {
+          return { ok: false, error: 'Unlock your SAuth wallet before reviewing consent' };
+        }
+        const prep = await vault.prepareConsent(
+          pending.data.canonicalOrigin,
+          pending.data.requestedClaims,
+          req.profileId,
+        );
+        return {
+          ok: true,
+          data: {
+            requestId: pending.data.requestId,
+            canonicalOrigin: prep.canonicalOrigin,
+            selectedProfileId: prep.selectedProfileId,
+            profiles: summary.profiles.map((p) => ({
+              id: p.id,
+              name: p.name,
+              kind: p.kind,
+            })),
+            claimRows: prep.claimRows,
+            originDid: prep.originIdentity.did,
+            persistentRecommended: Boolean(prep.existingPermission?.persistent),
+          },
+        };
+      }
+      case 'SAUTH_SUBMIT_CONSENT': {
+        const storageKey = `${PENDING_CONSENT_PREFIX}${req.requestId}`;
+        const raw = (await browser.storage.session.get(storageKey))[storageKey];
+        const pending = PendingConsentSchema.safeParse(raw);
+        if (!pending.success) {
+          return { ok: false, error: 'Consent request expired or not found' };
+        }
+        const result = await vault.recordConsentDecision({
+          origin: pending.data.canonicalOrigin,
+          profileId: req.profileId,
+          requestedClaims: pending.data.requestedClaims,
+          approvedClaims: req.approvedClaims,
+          persistent: req.persistent,
+          decision: req.decision,
+        });
+        await browser.storage.session.remove(storageKey);
+        return {
+          ok: true,
+          data: {
+            canonicalOrigin: result.canonicalOrigin,
+            decision: result.decision,
+            disclosedClaims: result.disclosedClaims,
           },
         };
       }
