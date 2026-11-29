@@ -1,3 +1,5 @@
+![SAuth Banner](docs/assets/sauth-banner.png)
+
 # SAuth
 
 **Local-first, Solana-backed, self-sovereign identity (SSI) wallet and authentication system.**
