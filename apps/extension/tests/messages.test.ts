@@ -68,5 +68,9 @@ describe('VaultRequestSchema', () => {
         decision: 'approved',
       }).success,
     ).toBe(true);
+
+    expect(
+      VaultRequestSchema.safeParse({ type: 'SAUTH_GET_ROOT_SOLANA_ADDRESS' }).success,
+    ).toBe(true);
   });
 });

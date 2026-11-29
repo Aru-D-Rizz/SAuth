@@ -159,6 +159,14 @@ export function deriveOriginPublicIdentity(
 }
 
 /**
+ * Internal vault-boundary helper: derives the root keypair (`m/44'/501'/0'/0'`).
+ * Callers MUST zeroize `privateKey` immediately after signing.
+ */
+export function deriveRootKeypair(masterSeed: Uint8Array): DerivedKeypair {
+  return deriveAtPath(masterSeed, ROOT_PATH);
+}
+
+/**
  * Internal vault-boundary helper: derives the full keypair for a profile + canonical origin.
  * Callers MUST zeroize `privateKey` immediately after signing.
  */

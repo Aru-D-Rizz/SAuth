@@ -1,4 +1,4 @@
-import { createMnemonic } from '@sauth/crypto';
+import { createMnemonic, verifySignature } from '@sauth/crypto';
 import { InMemoryNonceStore, createAuthRequest, verifySap1Presentation } from '@sauth/protocol';
 import { describe, expect, it } from 'vitest';
 import { MemoryStorageBackend, VaultManager } from '../src';
@@ -312,5 +312,19 @@ describe('VaultManager', () => {
       selectedFields: ['password'],
     });
     expect(otherFill.fields.password).not.toBe(fill1.fields.password);
+  });
+
+  it('signs Solana registry messages with root identity key inside vault boundary', async () => {
+    const persistentStore = new MemoryStorageBackend();
+    const sessionStore = new MemoryStorageBackend();
+    const vault = new VaultManager({ persistentStore, sessionStore, kdfParams: TEST_KDF });
+
+    await vault.initializeWallet(createMnemonic(128), 'vault-pass-123');
+    const rootPub = await vault.getRootPublicKeyBytes();
+    const msg = new TextEncoder().encode('solana-tx-message-bytes');
+    const signed = await vault.signRootTransactionMessage(msg);
+
+    expect(signed.publicKey).toEqual(rootPub);
+    expect(verifySignature(signed.signature, msg, rootPub)).toBe(true);
   });
 });

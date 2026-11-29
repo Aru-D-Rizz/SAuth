@@ -105,6 +105,13 @@ export const VaultRequestSchema = z.discriminatedUnion('type', [
     generateNewPassword: z.boolean().optional(),
     decision: z.enum(['approved', 'rejected']),
   }),
+  z.object({
+    type: z.literal('SAUTH_GET_ROOT_SOLANA_ADDRESS'),
+  }),
+  z.object({
+    type: z.literal('SAUTH_SIGN_SOLANA_MESSAGE'),
+    messageBase64Url: z.string().min(1),
+  }),
 ]);
 
 export type VaultRequest = z.infer<typeof VaultRequestSchema>;

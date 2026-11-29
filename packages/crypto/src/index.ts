@@ -41,6 +41,7 @@ export {
 export {
   signForOrigin,
   signMessage,
+  signWithRootKey,
   verifySignature,
   type OriginSignatureResult,
 } from './signing';

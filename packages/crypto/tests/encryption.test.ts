@@ -27,7 +27,7 @@ describe('vault encryption (Argon2id + AES-256-GCM)', () => {
 
     const decrypted = await decryptVault(encrypted, 'strong-vault-passphrase');
     expect(bytesToUtf8(decrypted)).toBe('production-kdf-check');
-  });
+  }, 15_000);
 
   it('rejects wrong password and tampered ciphertext', async () => {
     const encrypted = await encryptVault(

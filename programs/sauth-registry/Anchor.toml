@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "0.32.1"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+sauth_registry = "3ggFLZtbhrtqMYPt1XnNhjV9dvokEqeLFhkUpJwxSEcm"
+
+[programs.devnet]
+sauth_registry = "3ggFLZtbhrtqMYPt1XnNhjV9dvokEqeLFhkUpJwxSEcm"
+
+[registry]
+url = "https://api.apr.dev"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"

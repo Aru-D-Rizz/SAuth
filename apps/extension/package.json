@@ -21,7 +21,10 @@
     "@sauth/identity": "workspace:*",
     "@sauth/protocol": "workspace:*",
     "@sauth/sdk": "workspace:*",
+    "@sauth/solana": "workspace:*",
     "@sauth/storage": "workspace:*",
+    "@solana/web3.js": "1.98.4",
+    "bs58": "6.0.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "zod": "4.6.7"

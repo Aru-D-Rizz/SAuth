@@ -10,11 +10,13 @@ import {
   decryptVault,
   deriveOriginPublicIdentity,
   deriveProfilePublicIdentity,
+  deriveRootPublicIdentity,
   encryptVault,
   generateStrongPassword,
   isValidMnemonic,
   mnemonicToMasterSeed,
   randomBytes,
+  signWithRootKey,
   utf8ToBytes,
   zeroize,
 } from '@sauth/crypto';
@@ -760,6 +762,35 @@ export class VaultManager {
     const masterSeed = base64UrlDecode(session.payload.masterSeedBase64);
     try {
       return deriveOriginPublicIdentity(masterSeed, profile.index, origin);
+    } finally {
+      zeroize(masterSeed);
+    }
+  }
+
+  /**
+   * Returns the root identity public key (`m/44'/501'/0'/0'`) for optional Solana registry operations.
+   * Never exposed automatically to websites.
+   */
+  async getRootPublicKeyBytes(): Promise<Uint8Array> {
+    const session = await this.requireActiveSession();
+    const masterSeed = base64UrlDecode(session.payload.masterSeedBase64);
+    try {
+      return deriveRootPublicIdentity(masterSeed).publicKey;
+    } finally {
+      zeroize(masterSeed);
+    }
+  }
+
+  /**
+   * Signs a serialized Solana transaction message using the root identity key inside the vault boundary.
+   */
+  async signRootTransactionMessage(
+    messageBytes: Uint8Array,
+  ): Promise<{ signature: Uint8Array; publicKey: Uint8Array }> {
+    const session = await this.requireActiveSession();
+    const masterSeed = base64UrlDecode(session.payload.masterSeedBase64);
+    try {
+      return signWithRootKey(masterSeed, messageBytes);
     } finally {
       zeroize(masterSeed);
     }

@@ -1,6 +1,12 @@
-import { base64UrlEncode, canonicalizeOrigin, randomBytes } from '@sauth/crypto';
+import {
+  base64UrlDecode,
+  base64UrlEncode,
+  canonicalizeOrigin,
+  randomBytes,
+} from '@sauth/crypto';
 import { validateIncomingAuthRequest } from '@sauth/protocol';
 import { VaultManager } from '@sauth/storage';
+import bs58 from 'bs58';
 import { z } from 'zod';
 import { ChromeStorageBackend } from '../lib/chromeStorage';
 import { VaultRequestSchema, type VaultResponse } from '../lib/messages';
@@ -467,6 +473,21 @@ async function handleVaultMessage(
         });
         resolveBridgeRequest(req.requestId, { ok: true, data: { fields: result.fields } });
         return { ok: true, data: { decision: 'approved', canonicalOrigin: result.canonicalOrigin } };
+      }
+      case 'SAUTH_GET_ROOT_SOLANA_ADDRESS': {
+        const pubBytes = await vault.getRootPublicKeyBytes();
+        return { ok: true, data: { address: bs58.encode(pubBytes) } };
+      }
+      case 'SAUTH_SIGN_SOLANA_MESSAGE': {
+        const msgBytes = base64UrlDecode(req.messageBase64Url);
+        const signed = await vault.signRootTransactionMessage(msgBytes);
+        return {
+          ok: true,
+          data: {
+            signatureBase64Url: base64UrlEncode(signed.signature),
+            publicKeyBase58: bs58.encode(signed.publicKey),
+          },
+        };
       }
     }
   } catch (error) {

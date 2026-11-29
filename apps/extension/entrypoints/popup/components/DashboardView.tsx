@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react';
 import { sendVaultRequest, type PreviewOriginKeyData } from '../../../lib/messages';
 import { ClaimsTab } from './ClaimsTab';
 import { PermissionsTab } from './PermissionsTab';
+import { SolanaTab } from './SolanaTab';
 
 interface DashboardViewProps {
   summary: WalletPublicSummary;
   onUpdate: (summary: WalletPublicSummary) => void;
 }
 
-type DashboardTab = 'identities' | 'claims' | 'permissions';
+type DashboardTab = 'identities' | 'claims' | 'permissions' | 'solana';
 
 function truncateDid(did: string): string {
   if (did.length <= 24) return did;
@@ -141,6 +142,13 @@ export function DashboardView({ summary, onUpdate }: DashboardViewProps) {
         >
           Sites ({summary.sitePermissions.length})
         </button>
+        <button
+          type="button"
+          className={`tab-btn ${tab === 'solana' ? 'active' : ''}`}
+          onClick={() => setTab('solana')}
+        >
+          Solana
+        </button>
       </nav>
 
       {tab === 'claims' && activeProfile && (
@@ -153,6 +161,8 @@ export function DashboardView({ summary, onUpdate }: DashboardViewProps) {
       )}
 
       {tab === 'permissions' && <PermissionsTab summary={summary} onUpdate={onUpdate} />}
+
+      {tab === 'solana' && <SolanaTab />}
 
       {tab === 'identities' && (
         <>

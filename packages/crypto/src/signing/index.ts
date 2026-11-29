@@ -1,5 +1,5 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { deriveOriginKeypair } from '../derivation';
+import { deriveOriginKeypair, deriveRootKeypair } from '../derivation';
 import { base64UrlEncode, zeroize } from '../encoding';
 
 export interface OriginSignatureResult {
@@ -49,6 +49,26 @@ export function signForOrigin(
       publicKeyBase64Url: keypair.publicKeyBase64Url,
       did: keypair.did,
       canonicalOrigin: keypair.canonicalOrigin,
+    };
+  } finally {
+    zeroize(keypair.privateKey);
+  }
+}
+
+/**
+ * Signs an arbitrary payload (such as a serialized Solana transaction message) using
+ * the root identity key (`m/44'/501'/0'/0'`) inside the crypto boundary, zeroizing the private key.
+ */
+export function signWithRootKey(
+  masterSeed: Uint8Array,
+  message: Uint8Array,
+): { signature: Uint8Array; publicKey: Uint8Array } {
+  const keypair = deriveRootKeypair(masterSeed);
+  try {
+    const signature = signMessage(message, keypair.privateKey);
+    return {
+      signature,
+      publicKey: keypair.publicKey,
     };
   } finally {
     zeroize(keypair.privateKey);
