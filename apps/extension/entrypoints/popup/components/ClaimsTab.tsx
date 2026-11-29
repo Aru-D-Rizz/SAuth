@@ -1,51 +1,120 @@
-import { CLAIM_CATALOG, flattenProfileClaims } from '@sauth/identity';
+import { generateStrongPassword } from '@sauth/crypto';
+import { flattenProfileClaims } from '@sauth/identity';
 import type { PublicProfileSummary, WalletPublicSummary } from '@sauth/storage';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { sendVaultRequest } from '../../../lib/messages';
 
 interface ClaimsTabProps {
   profile: PublicProfileSummary;
+  profiles: PublicProfileSummary[];
+  onSwitchProfile: (profileId: string) => Promise<void>;
   onUpdate: (summary: WalletPublicSummary) => void;
 }
 
-export function ClaimsTab({ profile, onUpdate }: ClaimsTabProps) {
-  const [selectedKey, setSelectedKey] = useState<string>('username');
+export function ClaimsTab({ profile, profiles, onSwitchProfile, onUpdate }: ClaimsTabProps) {
+  const [fullName, setFullName] = useState(profile.claims.full_name ?? '');
+  const [username, setUsername] = useState(profile.claims.username ?? '');
+  const [email, setEmail] = useState(profile.claims.email ?? '');
+  const [profilePicture, setProfilePicture] = useState(profile.claims.profile_picture ?? '');
+  const [phone, setPhone] = useState(profile.claims.phone ?? '');
+  const [dateOfBirth, setDateOfBirth] = useState(profile.claims.date_of_birth ?? '');
+  const [country, setCountry] = useState(profile.claims.country ?? '');
+  const [showMoreFields, setShowMoreFields] = useState(false);
+
   const [customKey, setCustomKey] = useState('');
-  const [value, setValue] = useState('');
+  const [customValue, setCustomValue] = useState('');
+
+  const [localPassword, setLocalPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [copiedPassword, setCopiedPassword] = useState(false);
+
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const flatClaims = flattenProfileClaims(profile.claims);
-  const existingEntries = Object.entries(flatClaims);
+  useEffect(() => {
+    setFullName(profile.claims.full_name ?? '');
+    setUsername(profile.claims.username ?? '');
+    setEmail(profile.claims.email ?? '');
+    setProfilePicture(profile.claims.profile_picture ?? '');
+    setPhone(profile.claims.phone ?? '');
+    setDateOfBirth(profile.claims.date_of_birth ?? '');
+    setCountry(profile.claims.country ?? '');
+    setSavedNotice(null);
+    setError(null);
+    setShowPassword(false);
 
-  async function handleSaveClaim(e: React.FormEvent) {
+    let active = true;
+    void sendVaultRequest<{ password: string | null }>({
+      type: 'SAUTH_GET_LOCAL_PASSWORD',
+      profileId: profile.id,
+    })
+      .then((res) => {
+        if (active) setLocalPassword(res.password ?? '');
+      })
+      .catch(() => {
+        if (active) setLocalPassword('');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [profile]);
+
+  const customEntries = Object.entries(flattenProfileClaims({ custom: profile.claims.custom }));
+
+  async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const key = selectedKey === '__custom__' ? customKey.trim().toLowerCase() : selectedKey;
-    if (!key || !value.trim()) {
-      setError('Both claim key and value are required.');
-      return;
-    }
-
+    setSavedNotice(null);
     setBusy(true);
     try {
       const next = await sendVaultRequest({
-        type: 'SAUTH_SET_CLAIM',
+        type: 'SAUTH_UPDATE_PROFILE_CLAIMS',
         profileId: profile.id,
-        key,
-        value: value.trim(),
+        updates: {
+          full_name: fullName.trim() || null,
+          username: username.trim() || null,
+          email: email.trim() || null,
+          profile_picture: profilePicture.trim() || null,
+          phone: phone.trim() || null,
+          date_of_birth: dateOfBirth.trim() || null,
+          country: country.trim() || null,
+        },
       });
-      setValue('');
-      if (selectedKey === '__custom__') setCustomKey('');
       onUpdate(next);
+      setSavedNotice(`Saved ${profile.name} profile.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save claim');
+      setError(err instanceof Error ? err.message : 'Failed to save profile');
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleDelete(key: string) {
+  async function handleAddCustom(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSavedNotice(null);
+    if (!customKey.trim() || !customValue.trim()) {
+      setError('Both custom key and value are required.');
+      return;
+    }
+    try {
+      const next = await sendVaultRequest({
+        type: 'SAUTH_SET_CLAIM',
+        profileId: profile.id,
+        key: customKey.trim().toLowerCase(),
+        value: customValue.trim(),
+      });
+      setCustomKey('');
+      setCustomValue('');
+      onUpdate(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add custom attribute');
+    }
+  }
+
+  async function handleDeleteClaim(key: string) {
     setError(null);
     try {
       const next = await sendVaultRequest({
@@ -59,77 +128,273 @@ export function ClaimsTab({ profile, onUpdate }: ClaimsTabProps) {
     }
   }
 
+  function handleGeneratePassword() {
+    const generated = generateStrongPassword(20);
+    setLocalPassword(generated);
+    setShowPassword(true);
+    setSavedNotice(null);
+  }
+
+  async function handleCopyPassword() {
+    if (!localPassword) return;
+    await navigator.clipboard.writeText(localPassword);
+    setCopiedPassword(true);
+    setTimeout(() => setCopiedPassword(false), 1600);
+  }
+
+  async function handleSaveLocalPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSavedNotice(null);
+    try {
+      const next = await sendVaultRequest({
+        type: 'SAUTH_SET_LOCAL_PASSWORD',
+        profileId: profile.id,
+        password: localPassword.trim() ? localPassword : null,
+      });
+      onUpdate(next);
+      setSavedNotice(
+        localPassword.trim()
+          ? `Saved local password for ${profile.name}.`
+          : `Cleared local password for ${profile.name}.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save local password');
+    }
+  }
+
   return (
     <>
-      <form className="card" onSubmit={handleSaveClaim}>
-        <h2>Add / Edit Claim ({profile.name})</h2>
-        <p className="muted">
-          Claims stay encrypted locally and are only disclosed when you approve them.
-        </p>
-
-        <div>
-          <label className="label" htmlFor="claim-key">
-            Claim attribute
-          </label>
+      <div className="card">
+        <div className="space-between">
+          <h2>Edit Profile</h2>
           <select
-            id="claim-key"
+            aria-label="Select profile to edit"
             className="select"
-            value={selectedKey}
-            onChange={(e) => setSelectedKey(e.target.value)}
+            style={{ width: 155 }}
+            value={profile.id}
+            onChange={(e) => void onSwitchProfile(e.target.value)}
           >
-            {CLAIM_CATALOG.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.label} ({item.key})
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.kind})
               </option>
             ))}
-            <option value="__custom__">Custom attribute...</option>
           </select>
         </div>
 
-        {selectedKey === '__custom__' && (
+        <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           <div>
-            <label className="label" htmlFor="custom-claim-key">
-              Custom key (lowercase + underscores)
+            <label className="label" htmlFor="prof-fullname">
+              Full Name
             </label>
             <input
-              id="custom-claim-key"
-              className="input mono"
-              placeholder="e.g. github_handle"
-              value={customKey}
-              onChange={(e) => setCustomKey(e.target.value)}
+              id="prof-fullname"
+              className="input"
+              placeholder="Aldrid Ferns"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
             />
           </div>
-        )}
 
-        <div>
-          <label className="label" htmlFor="claim-value">
-            Value
-          </label>
+          <div>
+            <label className="label" htmlFor="prof-username">
+              Username
+            </label>
+            <input
+              id="prof-username"
+              className="input"
+              placeholder="aldrid"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="label" htmlFor="prof-email">
+              Email
+            </label>
+            <input
+              id="prof-email"
+              type="email"
+              className="input"
+              placeholder="user@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="label" htmlFor="prof-pic">
+              Profile Picture URL
+            </label>
+            <input
+              id="prof-pic"
+              className="input"
+              placeholder="https://..."
+              value={profilePicture}
+              onChange={(e) => setProfilePicture(e.target.value)}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowMoreFields((v) => !v)}
+          >
+            {showMoreFields ? 'Hide optional fields' : 'More optional fields (Phone, DOB, Country)'}
+          </button>
+
+          {showMoreFields && (
+            <>
+              <div>
+                <label className="label" htmlFor="prof-phone">
+                  Phone
+                </label>
+                <input
+                  id="prof-phone"
+                  className="input"
+                  placeholder="+1 555 0100"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="prof-dob">
+                  Date of Birth (YYYY-MM-DD)
+                </label>
+                <input
+                  id="prof-dob"
+                  className="input"
+                  placeholder="1999-05-15"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="prof-country">
+                  Country
+                </label>
+                <input
+                  id="prof-country"
+                  className="input"
+                  placeholder="IN"
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                />
+              </div>
+            </>
+          )}
+
+          {error && <div className="error-box">{error}</div>}
+          {savedNotice && (
+            <div
+              style={{
+                background: 'rgba(16, 185, 129, 0.14)',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                color: '#6ee7b7',
+                borderRadius: 8,
+                padding: '7px 10px',
+                fontSize: 12,
+              }}
+            >
+              {savedNotice}
+            </div>
+          )}
+
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Saving...' : `Save ${profile.name} Details`}
+          </button>
+        </form>
+      </div>
+
+      <form className="card" onSubmit={handleSaveLocalPassword}>
+        <div className="space-between">
+          <h2>Legacy Password (Local Only)</h2>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleGeneratePassword}
+          >
+            Generate
+          </button>
+        </div>
+        <p className="muted">
+          SAuth logins use Ed25519 keys (passwordless). This encrypted password is only for
+          non-SAuth legacy sites and is never shared in SAP-1 logins.
+        </p>
+
+        <div className="row">
           <input
-            id="claim-value"
-            className="input"
-            placeholder={
-              CLAIM_CATALOG.find((c) => c.key === selectedKey)?.placeholder ?? 'Enter value'
-            }
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
+            type={showPassword ? 'text' : 'password'}
+            className="input mono"
+            placeholder="Generate or enter a password"
+            value={localPassword}
+            onChange={(e) => setLocalPassword(e.target.value)}
           />
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowPassword((v) => !v)}
+          >
+            {showPassword ? 'Hide' : 'Show'}
+          </button>
         </div>
 
-        {error && <div className="error-box">{error}</div>}
-
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Saving...' : 'Save Claim'}
-        </button>
+        <div className="row">
+          <button type="submit" className="btn btn-primary btn-sm" style={{ flex: 1 }}>
+            Save Password
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={!localPassword}
+            onClick={() => void handleCopyPassword()}
+          >
+            {copiedPassword ? 'Copied' : 'Copy'}
+          </button>
+          {profile.hasLocalPassword && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setLocalPassword('');
+                void sendVaultRequest({
+                  type: 'SAUTH_SET_LOCAL_PASSWORD',
+                  profileId: profile.id,
+                  password: null,
+                }).then(onUpdate);
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
       </form>
 
-      <div className="card">
-        <h2>Stored Claims</h2>
-        {existingEntries.length === 0 ? (
-          <p className="muted">No claims saved in {profile.name} yet.</p>
-        ) : (
+      <form className="card" onSubmit={handleAddCustom}>
+        <h2>Custom Attributes</h2>
+        <div className="row">
+          <input
+            className="input mono"
+            placeholder="key (e.g. github)"
+            value={customKey}
+            onChange={(e) => setCustomKey(e.target.value)}
+          />
+          <input
+            className="input"
+            placeholder="value"
+            value={customValue}
+            onChange={(e) => setCustomValue(e.target.value)}
+          />
+          <button type="submit" className="btn btn-secondary btn-sm">
+            Add
+          </button>
+        </div>
+
+        {customEntries.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {existingEntries.map(([key, val]) => (
+            {customEntries.map(([key, val]) => (
               <div key={key} className="profile-item" style={{ cursor: 'default' }}>
                 <div style={{ minWidth: 0 }}>
                   <div className="mono" style={{ color: '#c7d2fe' }}>
@@ -140,7 +405,7 @@ export function ClaimsTab({ profile, onUpdate }: ClaimsTabProps) {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => void handleDelete(key)}
+                  onClick={() => void handleDeleteClaim(key)}
                 >
                   Delete
                 </button>
@@ -148,7 +413,7 @@ export function ClaimsTab({ profile, onUpdate }: ClaimsTabProps) {
             ))}
           </div>
         )}
-      </div>
+      </form>
     </>
   );
 }

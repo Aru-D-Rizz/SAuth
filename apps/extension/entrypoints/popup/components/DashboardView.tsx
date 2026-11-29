@@ -132,7 +132,7 @@ export function DashboardView({ summary, onUpdate }: DashboardViewProps) {
           className={`tab-btn ${tab === 'claims' ? 'active' : ''}`}
           onClick={() => setTab('claims')}
         >
-          Claims
+          Profile
         </button>
         <button
           type="button"
@@ -144,7 +144,12 @@ export function DashboardView({ summary, onUpdate }: DashboardViewProps) {
       </nav>
 
       {tab === 'claims' && activeProfile && (
-        <ClaimsTab profile={activeProfile} onUpdate={onUpdate} />
+        <ClaimsTab
+          profile={activeProfile}
+          profiles={summary.profiles}
+          onSwitchProfile={handleSwitch}
+          onUpdate={onUpdate}
+        />
       )}
 
       {tab === 'permissions' && <PermissionsTab summary={summary} onUpdate={onUpdate} />}

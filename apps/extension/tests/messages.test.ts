@@ -41,5 +41,21 @@ describe('VaultRequestSchema', () => {
         decision: 'approved',
       }).success,
     ).toBe(true);
+
+    expect(
+      VaultRequestSchema.safeParse({
+        type: 'SAUTH_UPDATE_PROFILE_CLAIMS',
+        profileId: 'personal',
+        updates: { full_name: 'Aldrid Ferns', email: null },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      VaultRequestSchema.safeParse({
+        type: 'SAUTH_SET_LOCAL_PASSWORD',
+        profileId: 'personal',
+        password: 'Generated#Password123',
+      }).success,
+    ).toBe(true);
   });
 });

@@ -44,3 +44,5 @@ export {
   verifySignature,
   type OriginSignatureResult,
 } from './signing';
+
+export { generateStrongPassword } from './password';

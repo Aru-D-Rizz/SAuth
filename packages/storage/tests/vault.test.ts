@@ -249,4 +249,25 @@ describe('VaultManager', () => {
     expect(verified.claims).toEqual({ username: 'aldrid' });
     expect(verified.audience).toBe('http://localhost:3000');
   });
+
+  it('stores per-profile localPassword encrypted at rest and never leaks it into SAP-1 claims', async () => {
+    const persistentStore = new MemoryStorageBackend();
+    const sessionStore = new MemoryStorageBackend();
+    const vault = new VaultManager({ persistentStore, sessionStore, kdfParams: TEST_KDF });
+
+    await vault.initializeWallet(createMnemonic(128), 'vault-pass-123');
+    const summary = await vault.setLocalPassword('personal', 'G3n3rated!Pass#2026');
+    const personal = summary.profiles.find((p) => p.id === 'personal');
+    expect(personal?.hasLocalPassword).toBe(true);
+    expect((personal?.claims as Record<string, unknown>).password).toBeUndefined();
+
+    // Encrypted at rest
+    const rawPayload = JSON.stringify(await persistentStore.get('sauth.vault.payload.v1'));
+    expect(rawPayload).not.toContain('G3n3rated!Pass#2026');
+
+    expect(await vault.getLocalPassword('personal')).toBe('G3n3rated!Pass#2026');
+
+    await vault.setLocalPassword('personal', null);
+    expect(await vault.getLocalPassword('personal')).toBeNull();
+  });
 });

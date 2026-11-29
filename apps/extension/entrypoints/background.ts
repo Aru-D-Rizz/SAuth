@@ -201,6 +201,24 @@ async function handleVaultMessage(
           data: await vault.deleteClaim(req.profileId, req.key),
         };
       }
+      case 'SAUTH_UPDATE_PROFILE_CLAIMS': {
+        return {
+          ok: true,
+          data: await vault.updateProfileClaims(req.profileId, req.updates),
+        };
+      }
+      case 'SAUTH_SET_LOCAL_PASSWORD': {
+        return {
+          ok: true,
+          data: await vault.setLocalPassword(req.profileId, req.password),
+        };
+      }
+      case 'SAUTH_GET_LOCAL_PASSWORD': {
+        return {
+          ok: true,
+          data: { password: await vault.getLocalPassword(req.profileId) },
+        };
+      }
       case 'SAUTH_REVOKE_SITE': {
         return {
           ok: true,

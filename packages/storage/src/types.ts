@@ -40,6 +40,7 @@ export const VaultProfileSchema = z.object({
   name: z.string().min(1).max(64),
   kind: ProfileKindSchema,
   claims: ProfileClaimsSchema.default({}),
+  localPassword: z.string().max(256).optional(),
   createdAt: z.string().datetime(),
 });
 
@@ -74,6 +75,7 @@ export interface PublicProfileSummary {
   did: string;
   publicKeyBase64Url: string;
   claims: ProfileClaims;
+  hasLocalPassword: boolean;
   createdAt: string;
 }
 

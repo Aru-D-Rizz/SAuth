@@ -46,6 +46,20 @@ export const VaultRequestSchema = z.discriminatedUnion('type', [
     key: z.string().trim().min(1).max(48),
   }),
   z.object({
+    type: z.literal('SAUTH_UPDATE_PROFILE_CLAIMS'),
+    profileId: z.string().min(1),
+    updates: z.record(z.string().min(1).max(48), z.string().max(512).nullable()),
+  }),
+  z.object({
+    type: z.literal('SAUTH_SET_LOCAL_PASSWORD'),
+    profileId: z.string().min(1),
+    password: z.string().min(1).max(256).nullable(),
+  }),
+  z.object({
+    type: z.literal('SAUTH_GET_LOCAL_PASSWORD'),
+    profileId: z.string().min(1),
+  }),
+  z.object({
     type: z.literal('SAUTH_REVOKE_SITE'),
     origin: z.string().min(1),
   }),

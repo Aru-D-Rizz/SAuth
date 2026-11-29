@@ -1,5 +1,6 @@
 import {
   createMnemonic,
+  generateStrongPassword,
   pickConfirmationIndices,
   verifyMnemonicConfirmation,
 } from '@sauth/crypto';
@@ -192,9 +193,23 @@ export function CreateWalletView({ onComplete, onCancel }: CreateWalletViewProps
       </p>
 
       <div>
-        <label className="label" htmlFor="new-pass">
-          Vault password (min 8 characters)
-        </label>
+        <div className="space-between" style={{ marginBottom: 4 }}>
+          <label className="label" htmlFor="new-pass" style={{ marginBottom: 0 }}>
+            Vault password (min 8 characters)
+          </label>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              const pw = generateStrongPassword(20);
+              setPassword(pw);
+              setConfirmPassword(pw);
+              void navigator.clipboard.writeText(pw);
+            }}
+          >
+            Generate &amp; Copy
+          </button>
+        </div>
         <input
           id="new-pass"
           type="password"

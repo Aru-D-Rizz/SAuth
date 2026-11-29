@@ -399,6 +399,48 @@ export class VaultManager {
     return this.toPublicSummary(true, nextSession);
   }
 
+  /**
+   * Stores or clears a local-only legacy password for a profile inside the encrypted vault.
+   * This value is strictly isolated from SAP-1 claims and never disclosed to websites.
+   */
+  async setLocalPassword(
+    profileId: string,
+    password: string | null,
+  ): Promise<WalletPublicSummary> {
+    const session = await this.requireActiveSession();
+    const idx = session.payload.profiles.findIndex((p) => p.id === profileId);
+    if (idx === -1) {
+      throw new Error(`Profile not found: ${profileId}`);
+    }
+
+    const cleaned = password === null ? undefined : z.string().min(1).max(256).parse(password);
+    const updatedProfiles = session.payload.profiles.map((p, i) => {
+      if (i !== idx) return p;
+      const copy = { ...p };
+      if (cleaned === undefined) {
+        delete copy.localPassword;
+      } else {
+        copy.localPassword = cleaned;
+      }
+      return copy;
+    });
+
+    const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
+      ...session.payload,
+      profiles: updatedProfiles,
+    });
+    return this.toPublicSummary(true, nextSession);
+  }
+
+  async getLocalPassword(profileId: string): Promise<string | null> {
+    const session = await this.requireActiveSession();
+    const profile = session.payload.profiles.find((p) => p.id === profileId);
+    if (!profile) {
+      throw new Error(`Profile not found: ${profileId}`);
+    }
+    return profile.localPassword ?? null;
+  }
+
   async deleteClaim(profileId: string, key: string): Promise<WalletPublicSummary> {
     const session = await this.requireActiveSession();
     const idx = session.payload.profiles.findIndex((p) => p.id === profileId);
@@ -410,6 +452,36 @@ export class VaultManager {
     const updatedClaims = deleteProfileClaim(current.claims, key);
     const updatedProfiles = session.payload.profiles.map((p, i) =>
       i === idx ? { ...p, claims: updatedClaims } : p,
+    );
+
+    const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
+      ...session.payload,
+      profiles: updatedProfiles,
+    });
+    return this.toPublicSummary(true, nextSession);
+  }
+
+  async updateProfileClaims(
+    profileId: string,
+    updates: Record<string, string | null>,
+  ): Promise<WalletPublicSummary> {
+    const session = await this.requireActiveSession();
+    const idx = session.payload.profiles.findIndex((p) => p.id === profileId);
+    if (idx === -1) {
+      throw new Error(`Profile not found: ${profileId}`);
+    }
+
+    let nextClaims = session.payload.profiles[idx]!.claims;
+    for (const [key, value] of Object.entries(updates)) {
+      if (value === null || value.trim() === '') {
+        nextClaims = deleteProfileClaim(nextClaims, key);
+      } else {
+        nextClaims = setProfileClaim(nextClaims, key, value);
+      }
+    }
+
+    const updatedProfiles = session.payload.profiles.map((p, i) =>
+      i === idx ? { ...p, claims: nextClaims } : p,
     );
 
     const nextSession = await this.saveUpdatedPayload(session.vaultKeyBase64, {
@@ -670,6 +742,7 @@ export class VaultManager {
           did: pub.did,
           publicKeyBase64Url: pub.publicKeyBase64Url,
           claims: profile.claims,
+          hasLocalPassword: Boolean(profile.localPassword),
           createdAt: profile.createdAt,
         };
       });
