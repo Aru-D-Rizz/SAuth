@@ -1,6 +1,7 @@
 'use client';
 
 import { SAuthClient, type Sap1AuthRequest } from '@sauth/sdk';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 interface DemoSessionView {
@@ -255,6 +256,13 @@ export function SAuthDemoClient() {
             </span>
             {busy ? 'Authenticating with SAuth...' : 'Continue with SAuth'}
           </button>
+
+          <div className="mt-4 border-t border-slate-800 pt-3 text-center text-xs text-slate-400">
+            Testing non-SAuth legacy form autofill?{' '}
+            <Link href="/legacy-signup" className="font-medium text-indigo-400 hover:text-indigo-300">
+              Open Legacy Signup/Login Playground →
+            </Link>
+          </div>
         </div>
       )}
     </div>
