@@ -1,7 +1,12 @@
 import { createAuthRequest } from '@sauth/sdk/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getDemoNonceStore, resolveRequestOrigin } from '@/lib/auth';
+import {
+  CHALLENGE_COOKIE_NAME,
+  getDemoNonceStore,
+  resolveRequestOrigin,
+  signChallengeCookie,
+} from '@/lib/auth';
 
 const ChallengeBodySchema = z.object({
   requestedClaims: z.array(z.string().min(1)).max(16).optional(),
@@ -20,7 +25,16 @@ export async function POST(request: Request) {
     });
 
     await getDemoNonceStore().save(transaction);
-    return NextResponse.json({ request: sap1Request });
+
+    const response = NextResponse.json({ request: sap1Request });
+    response.cookies.set(CHALLENGE_COOKIE_NAME, signChallengeCookie(transaction), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: origin.startsWith('https://'),
+      path: '/api/auth/verify',
+      maxAge: 300,
+    });
+    return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create challenge';
     return NextResponse.json({ error: message }, { status: 400 });

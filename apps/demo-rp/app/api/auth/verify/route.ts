@@ -1,10 +1,12 @@
 import { verifySap1Presentation } from '@sauth/sdk/server';
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  CHALLENGE_COOKIE_NAME,
   type DemoSession,
   SESSION_COOKIE_NAME,
-  getDemoNonceStore,
+  createServerlessNonceStore,
   resolveRequestOrigin,
   signDemoSession,
 } from '@/lib/auth';
@@ -18,11 +20,13 @@ export async function POST(request: Request) {
     const rawBody = await request.json();
     const body = VerifyBodySchema.parse(rawBody);
     const expectedAudience = resolveRequestOrigin(request);
+    const cookieStore = await cookies();
+    const challengeToken = cookieStore.get(CHALLENGE_COOKIE_NAME)?.value;
 
     const verified = await verifySap1Presentation({
       rawPresentation: body.presentation,
       expectedAudience,
-      nonceStore: getDemoNonceStore(),
+      nonceStore: createServerlessNonceStore(challengeToken),
     });
 
     const nowMs = Date.now();
@@ -36,6 +40,7 @@ export async function POST(request: Request) {
 
     const token = signDemoSession(session);
     const response = NextResponse.json({ session });
+    response.cookies.delete({ name: CHALLENGE_COOKIE_NAME, path: '/api/auth/verify' });
     response.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',

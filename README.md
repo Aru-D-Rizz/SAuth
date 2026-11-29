@@ -41,4 +41,11 @@ pnpm test
 pnpm build
 ```
 
+## Deploying `demo-rp` on Vercel
+
+[vercel.json](vercel.json) configures `apps/demo-rp` as a Next.js Vercel service (`/(.*)`).
+
+- Set `SAUTH_DEMO_SESSION_SECRET` (a random 32+ character string) in your Vercel Project Environment Variables so HMAC-signed `HttpOnly` session and challenge cookies verify consistently across serverless instances.
+- Test locally with `vercel dev` or `pnpm --filter @sauth/demo-rp dev`.
+
 See [docs/ROADMAP.md](docs/ROADMAP.md) for milestone status and [AGENTS.md](AGENTS.md) for engineering and security rules.
