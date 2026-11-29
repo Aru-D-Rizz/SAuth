@@ -14,6 +14,8 @@ export function ConsentApp() {
   const [selectedClaims, setSelectedClaims] = useState<Record<string, boolean>>({});
   const [persistent, setPersistent] = useState(false);
   const [result, setResult] = useState<ConsentDecisionView | null>(null);
+  const [walletLocked, setWalletLocked] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,6 +32,7 @@ export function ConsentApp() {
           requestId,
           profileId,
         });
+        setWalletLocked(false);
         setSession(data);
         setPersistent(data.persistentRecommended);
         const initial: Record<string, boolean> = {};
@@ -38,7 +41,12 @@ export function ConsentApp() {
         }
         setSelectedClaims(initial);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load consent request');
+        const msg = err instanceof Error ? err.message : 'Unable to load consent request';
+        if (msg === 'WALLET_LOCKED') {
+          setWalletLocked(true);
+        } else {
+          setError(msg);
+        }
       }
     },
     [requestId],
@@ -47,6 +55,25 @@ export function ConsentApp() {
   useEffect(() => {
     void loadConsent();
   }, [loadConsent]);
+
+  async function handleUnlockAndLoad(e: React.FormEvent) {
+    e.preventDefault();
+    if (!unlockPassword) {
+      setError('Enter your vault password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await sendVaultRequest({ type: 'SAUTH_UNLOCK_WALLET', password: unlockPassword });
+      setUnlockPassword('');
+      await loadConsent();
+    } catch {
+      setError('Incorrect vault password.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleDecision(decision: 'approved' | 'rejected') {
     if (!session) return;
@@ -67,6 +94,9 @@ export function ConsentApp() {
         persistent: decision === 'approved' ? persistent : false,
         decision,
       });
+      if (res.isLiveAuthRequest) {
+        window.close();
+      }
       setResult(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit decision');
@@ -87,6 +117,24 @@ export function ConsentApp() {
 
       {error && <div className="error-box">{error}</div>}
 
+      {walletLocked && (
+        <form className="card" onSubmit={handleUnlockAndLoad}>
+          <h2>Unlock SAuth</h2>
+          <p className="muted">Unlock your vault to review this website authentication request.</p>
+          <input
+            type="password"
+            className="input"
+            value={unlockPassword}
+            onChange={(e) => setUnlockPassword(e.target.value)}
+            placeholder="Vault password"
+            autoFocus
+          />
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Unlocking...' : 'Unlock & Review'}
+          </button>
+        </form>
+      )}
+
       {result && (
         <div className="card">
           <h2>{result.decision === 'approved' ? 'Disclosure Approved' : 'Request Rejected'}</h2>
@@ -104,7 +152,7 @@ export function ConsentApp() {
         </div>
       )}
 
-      {!result && session && (
+      {!walletLocked && !result && session && (
         <>
           <div className="card">
             <div className="muted">Requesting origin</div>
@@ -144,7 +192,10 @@ export function ConsentApp() {
                 <label
                   key={row.key}
                   className="profile-item"
-                  style={{ cursor: row.available ? 'pointer' : 'not-allowed', opacity: row.available ? 1 : 0.55 }}
+                  style={{
+                    cursor: row.available ? 'pointer' : 'not-allowed',
+                    opacity: row.available ? 1 : 0.55,
+                  }}
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{row.label}</div>

@@ -1,4 +1,5 @@
 import { createMnemonic } from '@sauth/crypto';
+import { InMemoryNonceStore, createAuthRequest, verifySap1Presentation } from '@sauth/protocol';
 import { describe, expect, it } from 'vitest';
 import { MemoryStorageBackend, VaultManager } from '../src';
 
@@ -201,5 +202,51 @@ describe('VaultManager', () => {
     expect(revoked.sitePermissions).toHaveLength(0);
     expect(revoked.permissionHistory).toHaveLength(2);
     expect(revoked.permissionHistory[0]?.decision).toBe('revoked');
+  });
+
+  it('signs a verifiable SAP-1 presentation inside the vault boundary after consent', async () => {
+    const nowMs = 1_800_000_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const persistentStore = new MemoryStorageBackend();
+    const sessionStore = new MemoryStorageBackend();
+    const vault = new VaultManager({
+      persistentStore,
+      sessionStore,
+      kdfParams: TEST_KDF,
+      now: () => nowMs,
+    });
+
+    await vault.initializeWallet(createMnemonic(128), 'vault-pass-123');
+    await vault.setClaim('personal', 'username', 'aldrid');
+    await vault.setClaim('personal', 'email', 'aldrid@example.com');
+
+    const nonceStore = new InMemoryNonceStore(() => nowSec);
+    const { request, transaction } = createAuthRequest({
+      origin: 'http://localhost:3000',
+      requestedClaims: ['username', 'email'],
+      nowSeconds: nowSec,
+    });
+    await nonceStore.save(transaction);
+
+    const { presentation } = await vault.approveAndSignSap1Presentation({
+      origin: request.client_id,
+      profileId: 'personal',
+      nonce: request.nonce,
+      requestedClaims: request.requested_claims,
+      approvedClaims: ['username'], // withhold email
+      persistent: false,
+      issuedAt: request.issued_at,
+      expiresAt: request.expires_at,
+    });
+
+    const verified = await verifySap1Presentation({
+      rawPresentation: presentation,
+      expectedAudience: 'http://localhost:3000',
+      nonceStore,
+      nowSeconds: nowSec,
+    });
+
+    expect(verified.claims).toEqual({ username: 'aldrid' });
+    expect(verified.audience).toBe('http://localhost:3000');
   });
 });

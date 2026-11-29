@@ -26,6 +26,10 @@ import {
   selectDisclosedClaims,
   setProfileClaim,
 } from '@sauth/identity';
+import {
+  type Sap1SignedPresentation,
+  createSignedPresentation,
+} from '@sauth/protocol';
 import { z } from 'zod';
 import {
   type EncryptedPayload,
@@ -552,6 +556,53 @@ export class VaultManager {
     const masterSeed = base64UrlDecode(session.payload.masterSeedBase64);
     try {
       return deriveOriginPublicIdentity(masterSeed, profile.index, origin);
+    } finally {
+      zeroize(masterSeed);
+    }
+  }
+
+  /**
+   * Records explicit user consent and creates a signed SAP-1 presentation inside the vault boundary.
+   * Never exposes masterSeed or derived private keys outside the boundary.
+   */
+  async approveAndSignSap1Presentation(input: {
+    origin: string;
+    profileId: string;
+    nonce: string;
+    requestedClaims: string[];
+    approvedClaims: string[];
+    persistent: boolean;
+    issuedAt: number;
+    expiresAt: number;
+  }): Promise<{ presentation: Sap1SignedPresentation; summary: WalletPublicSummary }> {
+    const consentResult = await this.recordConsentDecision({
+      origin: input.origin,
+      profileId: input.profileId,
+      requestedClaims: input.requestedClaims,
+      approvedClaims: input.approvedClaims,
+      persistent: input.persistent,
+      decision: 'approved',
+    });
+
+    const session = await this.requireActiveSession();
+    const profile = session.payload.profiles.find((p) => p.id === input.profileId);
+    if (!profile) {
+      throw new Error(`Profile not found: ${input.profileId}`);
+    }
+
+    const masterSeed = base64UrlDecode(session.payload.masterSeedBase64);
+    try {
+      const presentation = createSignedPresentation({
+        masterSeed,
+        profileIndex: profile.index,
+        origin: consentResult.canonicalOrigin,
+        nonce: input.nonce,
+        disclosedClaims: consentResult.disclosedClaims,
+        issuedAt: Math.floor(this.now() / 1000),
+        expiresAt: input.expiresAt,
+      });
+
+      return { presentation, summary: consentResult.summary };
     } finally {
       zeroize(masterSeed);
     }

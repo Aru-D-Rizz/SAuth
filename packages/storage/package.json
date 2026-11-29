@@ -17,6 +17,7 @@
   "dependencies": {
     "@sauth/crypto": "workspace:*",
     "@sauth/identity": "workspace:*",
+    "@sauth/protocol": "workspace:*",
     "zod": "4.6.7"
   }
 }

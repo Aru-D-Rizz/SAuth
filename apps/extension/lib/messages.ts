@@ -98,12 +98,14 @@ export interface ConsentSessionView {
   claimRows: ConsentClaimRow[];
   originDid: string;
   persistentRecommended: boolean;
+  isLiveAuthRequest: boolean;
 }
 
 export interface ConsentDecisionView {
   canonicalOrigin: string;
   decision: 'approved' | 'rejected';
   disclosedClaims: Record<string, string>;
+  isLiveAuthRequest: boolean;
 }
 
 export type { ClaimKeySchema };

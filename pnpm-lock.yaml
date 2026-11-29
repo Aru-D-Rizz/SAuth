@@ -32,6 +32,9 @@ importers:
 
   apps/demo-rp:
     dependencies:
+      '@sauth/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       next:
         specifier: 16.4.6
         version: 16.4.6(@babel/core@7.29.16)(@playwright/test@1.65.1)(@types/node@20.19.43)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -41,7 +44,16 @@ importers:
       react-dom:
         specifier: 19.3.0
         version: 19.3.0(react@19.3.0)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
+      '@sauth/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@sauth/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@tailwindcss/turbopack':
         specifier: 4.3.3
         version: 4.3.3
@@ -75,6 +87,12 @@ importers:
       '@sauth/identity':
         specifier: workspace:*
         version: link:../../packages/identity
+      '@sauth/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@sauth/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@sauth/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -131,6 +149,31 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/protocol:
+    dependencies:
+      '@sauth/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@sauth/identity':
+        specifier: workspace:*
+        version: link:../identity
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+  packages/sdk:
+    dependencies:
+      '@sauth/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@sauth/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+
   packages/storage:
     dependencies:
       '@sauth/crypto':
@@ -139,6 +182,9 @@ importers:
       '@sauth/identity':
         specifier: workspace:*
         version: link:../identity
+      '@sauth/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       zod:
         specifier: 4.6.7
         version: 4.6.7

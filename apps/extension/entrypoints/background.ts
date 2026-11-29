@@ -1,4 +1,5 @@
 import { base64UrlEncode, canonicalizeOrigin, randomBytes } from '@sauth/crypto';
+import { validateIncomingAuthRequest } from '@sauth/protocol';
 import { VaultManager } from '@sauth/storage';
 import { z } from 'zod';
 import { ChromeStorageBackend } from '../lib/chromeStorage';
@@ -10,9 +11,25 @@ const PENDING_CONSENT_PREFIX = 'sauth.consent.pending.';
 const PendingConsentSchema = z.object({
   requestId: z.string().min(1),
   canonicalOrigin: z.string().min(1),
-  requestedClaims: z.array(z.string().min(1)).min(1),
+  requestedClaims: z.array(z.string().min(1)),
+  nonce: z.string().min(1).optional(),
+  issuedAt: z.number().int().positive().optional(),
+  expiresAt: z.number().int().positive().optional(),
+  windowId: z.number().int().optional(),
   createdAt: z.number().int().nonnegative(),
 });
+
+const BridgeAuthRequestSchema = z.object({
+  type: z.literal('SAUTH_BRIDGE_AUTH_REQUEST'),
+  payload: z.unknown(),
+});
+
+type PendingBridgeEntry = {
+  resolve: (response: VaultResponse) => void;
+  windowId?: number;
+};
+
+const pendingBridgeResolvers = new Map<string, PendingBridgeEntry>();
 
 function createVaultManager(): VaultManager {
   const persistentStore = new ChromeStorageBackend(browser.storage.local);
@@ -22,6 +39,93 @@ function createVaultManager(): VaultManager {
 
 function isTrustedExtensionUiSender(sender: Browser.runtime.MessageSender): boolean {
   return sender.id === browser.runtime.id && !sender.tab;
+}
+
+function getVerifiedTabOrigin(sender: Browser.runtime.MessageSender): string {
+  const rawOrigin = sender.origin ?? (sender.url ? new URL(sender.url).origin : '');
+  if (!rawOrigin) {
+    throw new Error('Unable to verify sender origin');
+  }
+  return canonicalizeOrigin(rawOrigin);
+}
+
+function resolveBridgeRequest(requestId: string, response: VaultResponse): void {
+  const entry = pendingBridgeResolvers.get(requestId);
+  if (!entry) return;
+  pendingBridgeResolvers.delete(requestId);
+  entry.resolve(response);
+}
+
+async function handleBridgeAuthRequest(
+  rawMessage: unknown,
+  sender: Browser.runtime.MessageSender,
+): Promise<VaultResponse> {
+  if (sender.id !== browser.runtime.id || !sender.tab || sender.tab.id === undefined) {
+    return { ok: false, error: 'Unauthorized sender tab' };
+  }
+  if (sender.frameId !== 0) {
+    return { ok: false, error: 'SAuth authentication is only permitted from top-level frames' };
+  }
+
+  const parsed = BridgeAuthRequestSchema.safeParse(rawMessage);
+  if (!parsed.success) {
+    return { ok: false, error: 'Invalid SAP-1 bridge message' };
+  }
+
+  let verifiedOrigin: string;
+  let validAuthReq;
+  try {
+    verifiedOrigin = getVerifiedTabOrigin(sender);
+    validAuthReq = validateIncomingAuthRequest({
+      rawRequest: parsed.data.payload,
+      verifiedOrigin,
+      isTopFrame: true,
+    });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid SAP-1 request' };
+  }
+
+  const vault = createVaultManager();
+  if (!(await vault.isInitialized())) {
+    return { ok: false, error: 'SAuth wallet is not set up yet. Open the SAuth extension first.' };
+  }
+
+  const requestId = base64UrlEncode(randomBytes(12));
+  const consentUrl = browser.runtime.getURL(`/consent.html?requestId=${requestId}`);
+
+  return new Promise<VaultResponse>((resolve) => {
+    pendingBridgeResolvers.set(requestId, { resolve });
+
+    void (async () => {
+      try {
+        const win = await browser.windows.create({
+          url: consentUrl,
+          type: 'popup',
+          width: 420,
+          height: 640,
+        });
+        const entry = pendingBridgeResolvers.get(requestId);
+        if (entry && win?.id !== undefined) {
+          entry.windowId = win.id;
+        }
+        await browser.storage.session.set({
+          [`${PENDING_CONSENT_PREFIX}${requestId}`]: {
+            requestId,
+            canonicalOrigin: validAuthReq.client_id,
+            requestedClaims: validAuthReq.requested_claims,
+            nonce: validAuthReq.nonce,
+            issuedAt: validAuthReq.issued_at,
+            expiresAt: validAuthReq.expires_at,
+            windowId: win?.id,
+            createdAt: Date.now(),
+          },
+        });
+      } catch {
+        await browser.storage.session.remove(`${PENDING_CONSENT_PREFIX}${requestId}`);
+        resolveBridgeRequest(requestId, { ok: false, error: 'Failed to open SAuth consent window' });
+      }
+    })();
+  });
 }
 
 async function handleVaultMessage(
@@ -128,7 +232,7 @@ async function handleVaultMessage(
         }
         const summary = await vault.getPublicSummary();
         if (!summary.unlocked) {
-          return { ok: false, error: 'Unlock your SAuth wallet before reviewing consent' };
+          return { ok: false, error: 'WALLET_LOCKED' };
         }
         const prep = await vault.prepareConsent(
           pending.data.canonicalOrigin,
@@ -149,6 +253,7 @@ async function handleVaultMessage(
             claimRows: prep.claimRows,
             originDid: prep.originIdentity.did,
             persistentRecommended: Boolean(prep.existingPermission?.persistent),
+            isLiveAuthRequest: Boolean(pending.data.nonce),
           },
         };
       }
@@ -159,6 +264,33 @@ async function handleVaultMessage(
         if (!pending.success) {
           return { ok: false, error: 'Consent request expired or not found' };
         }
+
+        const isLive = Boolean(pending.data.nonce && pending.data.issuedAt && pending.data.expiresAt);
+
+        if (isLive && req.decision === 'approved') {
+          const { presentation } = await vault.approveAndSignSap1Presentation({
+            origin: pending.data.canonicalOrigin,
+            profileId: req.profileId,
+            nonce: pending.data.nonce!,
+            requestedClaims: pending.data.requestedClaims,
+            approvedClaims: req.approvedClaims,
+            persistent: req.persistent,
+            issuedAt: pending.data.issuedAt!,
+            expiresAt: pending.data.expiresAt!,
+          });
+          await browser.storage.session.remove(storageKey);
+          resolveBridgeRequest(req.requestId, { ok: true, data: presentation });
+          return {
+            ok: true,
+            data: {
+              canonicalOrigin: pending.data.canonicalOrigin,
+              decision: 'approved',
+              disclosedClaims: presentation.claims,
+              isLiveAuthRequest: true,
+            },
+          };
+        }
+
         const result = await vault.recordConsentDecision({
           origin: pending.data.canonicalOrigin,
           profileId: req.profileId,
@@ -168,12 +300,21 @@ async function handleVaultMessage(
           decision: req.decision,
         });
         await browser.storage.session.remove(storageKey);
+
+        if (isLive) {
+          resolveBridgeRequest(req.requestId, {
+            ok: false,
+            error: 'User rejected SAuth authentication request',
+          });
+        }
+
         return {
           ok: true,
           data: {
             canonicalOrigin: result.canonicalOrigin,
             decision: result.decision,
             disclosedClaims: result.disclosedClaims,
+            isLiveAuthRequest: isLive,
           },
         };
       }
@@ -194,7 +335,25 @@ export default defineBackground(() => {
     }
   });
 
+  browser.windows.onRemoved.addListener((closedWindowId) => {
+    for (const [requestId, entry] of pendingBridgeResolvers.entries()) {
+      if (entry.windowId === closedWindowId) {
+        void browser.storage.session.remove(`${PENDING_CONSENT_PREFIX}${requestId}`);
+        resolveBridgeRequest(requestId, {
+          ok: false,
+          error: 'Consent window closed before approval',
+        });
+      }
+    }
+  });
+
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    const raw = message as { type?: string } | null;
+    if (raw && raw.type === 'SAUTH_BRIDGE_AUTH_REQUEST') {
+      void handleBridgeAuthRequest(message, sender).then(sendResponse);
+      return true;
+    }
+
     void handleVaultMessage(message, sender).then(sendResponse);
     return true;
   });

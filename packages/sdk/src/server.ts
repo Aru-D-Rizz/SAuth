@@ -1,0 +1,15 @@
+export {
+  InMemoryNonceStore,
+  SAP1_PROTOCOL_VERSION,
+  Sap1AuthRequestSchema,
+  Sap1SignedPresentationSchema,
+  createAuthRequest,
+  verifySap1Presentation,
+  type AuthChallengeTransaction,
+  type CreateAuthRequestInput,
+  type NonceChallengeStore,
+  type Sap1AuthRequest,
+  type Sap1SignedPresentation,
+  type VerifiedSap1Result,
+  type VerifySap1PresentationInput,
+} from '@sauth/protocol';
