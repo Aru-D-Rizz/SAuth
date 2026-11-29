@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & Framework outputs
+.turbo/
+.wxt/
+.output/
+dist/
+build/
+.next/
+out/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Anchor / Solana
+target/
+test-ledger/
+.anchor/
+
+# Testing
+coverage/
+playwright-report/
+test-results/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.log
